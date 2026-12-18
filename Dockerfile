@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM python:3.12.16-slim-bookworm AS builder
+FROM python:3.15.3-slim-bookworm AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
@@ -11,7 +11,7 @@ COPY alembic.ini ./
 COPY evals ./evals
 RUN uv sync --frozen --no-dev
 
-FROM python:3.12.16-slim-bookworm AS runtime
+FROM python:3.15.3-slim-bookworm AS runtime
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid 10001 --create-home app
 WORKDIR /app
 COPY --from=builder --chown=10001:10001 /app /app
