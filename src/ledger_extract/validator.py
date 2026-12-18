@@ -1,0 +1,78 @@
+"""Deterministic accounting validation rules (math, PO matching, duplicates, confidence)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from ledger_extract.models import ExtractionResult, PurchaseOrderRecord
+
+MATH_TOLERANCE = Decimal("0.01")
+PO_OVERAGE_RATIO = Decimal("1.05")
+
+
+@dataclass(frozen=True)
+class ValidationReport:
+    passed: bool
+    reasons: list[str]
+
+
+def validate_extraction(
+    extraction: ExtractionResult,
+    *,
+    confidence_threshold: float,
+    matched_po: PurchaseOrderRecord | None,
+    is_duplicate: bool,
+    override_po_variance: bool = False,
+) -> ValidationReport:
+    reasons: list[str] = []
+
+    if not extraction.vendor_name or extraction.vendor_name == "Unknown Vendor":
+        reasons.append("missing_vendor_name")
+    if not extraction.document_number or extraction.document_number == "UNKNOWN":
+        reasons.append("missing_document_number")
+    if extraction.total_amount <= Decimal("0.00"):
+        reasons.append("non_positive_total")
+
+    if extraction.line_items:
+        line_sum = sum((item.amount for item in extraction.line_items), Decimal("0.00"))
+        if abs(line_sum - extraction.subtotal_amount) > MATH_TOLERANCE:
+            reasons.append(
+                f"line_item_sum_mismatch: lines={line_sum} subtotal={extraction.subtotal_amount}"
+            )
+
+    expected_total = extraction.subtotal_amount + extraction.tax_amount
+    if abs(expected_total - extraction.total_amount) > MATH_TOLERANCE:
+        reasons.append(
+            f"total_math_mismatch: subtotal+tax={expected_total} total={extraction.total_amount}"
+        )
+
+    if is_duplicate:
+        reasons.append(
+            f"duplicate_document: vendor={extraction.vendor_name} "
+            f"number={extraction.document_number}"
+        )
+
+    if extraction.po_number and not override_po_variance:
+        if matched_po is None:
+            reasons.append(f"unknown_po: {extraction.po_number}")
+        else:
+            if matched_po.vendor_name.lower() != extraction.vendor_name.lower():
+                reasons.append(
+                    f"po_vendor_mismatch: po_vendor={matched_po.vendor_name} "
+                    f"doc_vendor={extraction.vendor_name}"
+                )
+            max_allowed = (matched_po.authorized_amount * PO_OVERAGE_RATIO).quantize(
+                Decimal("0.01")
+            )
+            if extraction.total_amount > max_allowed:
+                reasons.append(
+                    f"po_amount_exceeded: total={extraction.total_amount} "
+                    f"authorized={matched_po.authorized_amount}"
+                )
+
+    for field_name, score in sorted(extraction.field_confidences.items()):
+        if score < confidence_threshold:
+            reasons.append(f"low_confidence:{field_name}={score:.2f}")
+
+    return ValidationReport(passed=len(reasons) == 0, reasons=reasons)

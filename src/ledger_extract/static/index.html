@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Swanvik Ledger Extract — Review Workbench</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f4f6f9; color: #1b2430; }
+    header { background: #14365d; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    main { max-width: 1180px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
+    section { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    textarea, input { width: 100%; box-sizing: border-box; padding: 8px; margin: 6px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; }
+    button { background: #14365d; color: #fff; border: 0; padding: 9px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .posted { background: #dcfce7; color: #166534; }
+    .needs_review { background: #fef3c7; color: #92400e; }
+    .rejected { background: #fee2e2; color: #991b1b; }
+    .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+    footer { text-align: center; font-size: 12px; color: #64748b; padding: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Swanvik Ledger Extract</strong> — Swanvik Builders Accounting Pipeline</div>
+    <div>API Key: <input id="apiKey" value="lex_local_development_key_not_secret" style="width:260px;margin:0;" /></div>
+  </header>
+  <main>
+    <section>
+      <h2>Extract Document</h2>
+      <label>Filename</label>
+      <input id="filename" value="inv-apex-2026-88.pdf" />
+      <label>Document Text / OCR Output</label>
+      <textarea id="content" rows="10">Document Type: invoice
+Vendor: Apex Concrete Mix
+Invoice Number: INV-AC-88
+PO Reference: PO-SB-1002
+Issue Date: 2026-12-16
+- Ready-mix concrete delivery | qty=40 | unit=$120.00 | amount=$4800.00
+Subtotal: $4800.00
+Tax: $384.00
+Total: $5184.00</textarea>
+      <button onclick="submitDoc()">Extract & Validate</button>
+      <h3 style="margin-top:20px;">Posted ERP Entries</h3>
+      <div id="erpList"></div>
+    </section>
+    <section>
+      <h2>Document Queue & Human Review</h2>
+      <button onclick="refreshAll()" style="margin-bottom:12px;">Refresh Queue</button>
+      <div id="docList"></div>
+    </section>
+  </main>
+  <footer>All vendors, invoices, purchase orders, and contacts belong to fictional Swanvik Builders (Swanvik Group) and use synthetic data.</footer>
+  <script>
+    const key = () => document.getElementById('apiKey').value;
+    async function submitDoc() {
+      const res = await fetch('/api/v1/documents/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': key() },
+        body: JSON.stringify({
+          source_id: 'ui-' + Date.now(),
+          filename: document.getElementById('filename').value,
+          content_text: document.getElementById('content').value
+        })
+      });
+      await res.json();
+      await refreshAll();
+    }
+    async function approveDoc(id) {
+      await fetch(`/api/v1/documents/${id}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': key() },
+        body: JSON.stringify({ reviewer_email: 'ap-reviewer@swanvik.example.com', override_po_variance: true })
+      });
+      await refreshAll();
+    }
+    async function refreshAll() {
+      const [docsRes, erpRes] = await Promise.all([
+        fetch('/api/v1/documents', { headers: { 'X-API-Key': key() } }),
+        fetch('/api/v1/erp/entries', { headers: { 'X-API-Key': key() } })
+      ]);
+      const docs = (await docsRes.json()).documents || [];
+      const erp = (await erpRes.json()).entries || [];
+      document.getElementById('docList').innerHTML = docs.map(d => `
+        <div class="card">
+          <strong>#${d.document_id} ${d.vendor_name} (${d.document_number})</strong>
+          <span class="badge ${d.status}">${d.status}</span>
+          <div>Total: ${d.currency} ${d.total_amount} | PO: ${d.po_number || 'None'} | ERP: ${d.erp_entry_id || 'Pending'}</div>
+          ${d.review_reasons.length ? `<div style="color:#92400e;font-size:13px;">Flags: ${d.review_reasons.join(', ')}</div>` : ''}
+          ${d.status === 'needs_review' ? `<button style="margin-top:8px;" onclick="approveDoc(${d.document_id})">Approve & Post to ERP</button>` : ''}
+        </div>`).join('');
+      document.getElementById('erpList').innerHTML = erp.map(e => `
+        <div class="card"><strong>${e.erp_entry_id}</strong> — ${e.vendor_name} (${e.document_number}) · ${e.currency} ${e.total_amount}</div>`).join('');
+    }
+    refreshAll();
+  </script>
+</body>
+</html>

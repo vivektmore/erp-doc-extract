@@ -1,0 +1,19 @@
+title = "Swanvik Ledger Extract gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow non-secret local defaults and synthetic test fixtures"
+regexTarget = "match"
+regexes = [
+  '''lex_local_development_key_not_secret''',
+  '''ledger_local_dev_password''',
+  '''local-app-pw''',
+]
+paths = [
+  '''\.env\.example$''',
+  '''compose\.yaml$''',
+  '''evals/dataset\.json$''',
+  '''tests/.*''',
+]
