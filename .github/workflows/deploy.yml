@@ -18,6 +18,9 @@ env:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
 
   build-and-push:
     needs: ci

@@ -9,15 +9,15 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from ledger_extract.config import Settings
+from ledger_extract.config import PROJECT_DIR, Settings
 from ledger_extract.db import build_engine, build_session_factory, session_scope
 from ledger_extract.erp_connector import LocalMockERPConnector
 from ledger_extract.extractors import DocumentExtractor, FakeExtractor, build_extractor
 from ledger_extract.models import Base, ExtractDocumentRequest, PurchaseOrderRecord
 from ledger_extract.service import LedgerExtractService
 
-DEFAULT_DATASET_PATH = Path(__file__).resolve().parents[2] / "evals" / "dataset.json"
-DEFAULT_RESULTS_PATH = Path(__file__).resolve().parents[2] / "evals" / "latest_results.json"
+DEFAULT_DATASET_PATH = PROJECT_DIR / "evals" / "dataset.json"
+DEFAULT_RESULTS_PATH = PROJECT_DIR / "evals" / "latest_results.json"
 
 
 def _seed_eval_pos(factory: Any) -> None:
