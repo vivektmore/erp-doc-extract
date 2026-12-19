@@ -70,6 +70,16 @@ Provision the Azure Container App (with Postgres 16 sidecar and `min_replicas = 
 - Connect a QuickBooks Online sandbox OAuth token and Azure Document Intelligence PDF layout endpoint.
 - Add multi-currency FX normalization and batch CSV export for month-end close.
 
+## Production & Engineering Standards
+- **Privacy-Safe Financial & PII Logging:** A shared redaction filter ([`log_setup.py`](src/ledger_extract/log_setup.py)) scrubs URL query strings, `Authorization` headers, API keys, emails, phone numbers, and IBAN/bank identifiers before log emission, verified by unit tests ([`test_logging.py`](tests/unit/test_logging.py)).
+- **Deterministic Accounting Guardrails:** Exact `Decimal` line-item/tax math, PO vendor and 5% balance checks, duplicate `(vendor, document_number)` blocking, and `< 0.85` confidence review routing are enforced in Python ([`validator.py`](src/ledger_extract/validator.py)) outside the model.
+- **Pluggable Extraction & Idempotent ERP Posting:** Clean protocols separate OCR/LLM extractors ([`extractors.py`](src/ledger_extract/extractors.py)) from idempotent ERP connectors ([`erp_connector.py`](src/ledger_extract/erp_connector.py)), keeping local runs zero-key while swapping cleanly to Azure Document Intelligence and QuickBooks Online.
+- **Automated Quality Gates & Offline Benchmark:** Every pull request runs `ruff`, `mypy --strict`, `pytest` (`>= 80%` branch coverage gate), real PostgreSQL tests, a 30-document extraction/validation benchmark ([`evals/dataset.json`](evals/dataset.json)), `gitleaks`, Docker build verification, and Terraform validation ([`ci.yml`](.github/workflows/ci.yml)).
+- **Least-Privilege Data & Zero-Secret Azure Delivery:** Database migrations ([`migrations/`](migrations/)) enforce a least-privilege application role, `compose.yaml` binds ports strictly to `127.0.0.1`, and [`deploy.yml`](.github/workflows/deploy.yml) gates releases on CI using passwordless Azure OIDC against [`infra/`](infra/) Terraform.
+
+## Adapting This for Your Team
+This codebase is built to drop into existing finance and AP workflows: wire Azure Document Intelligence and Azure OpenAI (or Ollama), implement your ERP target (QuickBooks Online, Xero, NetSuite, or SAP) behind `ERPConnector`, adjust PO tolerance and approval thresholds in `validator.py`, and deploy into your Azure subscription via `infra/`.
+
 ---
 *All company names, vendors, invoices, purchase orders, and contacts belong to fictional Swanvik Builders (Swanvik Group) and use synthetic data.*
 
