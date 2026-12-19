@@ -11,7 +11,7 @@ variable "location" {
 
 variable "image" {
   type        = string
-  description = "Image for the first apply, e.g. ghcr.io/<owner>/erp-doc-extract:sha-<commit>; later releases come from the Deploy workflow"
+  description = "Image for the first apply, e.g. ghcr.io/<owner>/ledgerextract-azure-docai:sha-<commit>; later releases come from the Deploy workflow"
 }
 
 variable "github_repo" {
@@ -79,7 +79,7 @@ variable "output_cost_per_million" {
 variable "tags" {
   type = map(string)
   default = {
-    project = "erp-doc-extract"
+    project = "ledgerextract-azure-docai"
     managed = "terraform"
   }
 }

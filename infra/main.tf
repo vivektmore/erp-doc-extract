@@ -28,20 +28,20 @@ data "azuread_client_config" "current" {}
 
 locals {
   common_tags = {
-    project = "erp-doc-extract"
+    project = "ledgerextract-azure-docai"
     env     = "prod"
     owner   = "vivek"
   }
 }
 
 resource "azurerm_resource_group" "main" {
-  name     = "rg-erp-doc-extract"
+  name     = "rg-ledgerextract-azure-docai"
   location = var.location
   tags     = merge(local.common_tags, var.tags)
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
-  name                = "log-erp-doc-extract"
+  name                = "log-ledgerextract-azure-docai"
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   sku                 = "PerGB2018"
@@ -51,7 +51,7 @@ resource "azurerm_log_analytics_workspace" "main" {
 }
 
 resource "azurerm_container_app_environment" "main" {
-  name                       = "cae-erp-doc-extract"
+  name                       = "cae-ledgerextract-azure-docai"
   location                   = azurerm_resource_group.main.location
   resource_group_name        = azurerm_resource_group.main.name
   logs_destination           = "log-analytics"
@@ -82,7 +82,7 @@ resource "random_password" "api_key" {
 # Postgres runs as a sidecar on EmptyDir so idle cost stays near zero.
 # On cold start the app container migrates and seeds the database before serving traffic.
 resource "azurerm_container_app" "app" {
-  name                         = "ca-erp-doc-extract"
+  name                         = "ca-ledgerextract-azure-docai"
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
@@ -255,7 +255,7 @@ resource "azurerm_container_app" "app" {
 }
 
 resource "azuread_application" "deploy" {
-  display_name = "sp-erp-doc-extract-deploy"
+  display_name = "sp-ledgerextract-azure-docai-deploy"
   owners       = [data.azuread_client_config.current.object_id]
 }
 
