@@ -29,7 +29,7 @@ def test_api_endpoints_and_auth(session_factory: sessionmaker[Session], settings
             "content_text": (
                 "Document Type: invoice\nVendor: Redwood Timber Supply\n"
                 "Invoice Number: INV-API-1\nPO Reference: PO-SB-1001\n"
-                "Subtotal: $1000.00\nTax: $80.00\nTotal: $1080.00"
+                "Issue Date: 2026-12-12\nSubtotal: $1000.00\nTax: $80.00\nTotal: $1080.00"
             ),
         },
     )
@@ -45,7 +45,8 @@ def test_api_endpoints_and_auth(session_factory: sessionmaker[Session], settings
             "filename": "blurry.pdf",
             "content_text": (
                 "Document Type: invoice\nNotes: blurry scan\nVendor: Apex Concrete Mix\n"
-                "Invoice Number: INV-API-2\nSubtotal: $500.00\nTax: $40.00\nTotal: $540.00"
+                "Invoice Number: INV-API-2\nIssue Date: 2026-12-12\n"
+                "Subtotal: $500.00\nTax: $40.00\nTotal: $540.00"
             ),
         },
     )
@@ -90,7 +91,7 @@ def test_offline_eval_suite_passes_30_cases(tmp_path: Path) -> None:
     report = run_eval_suite(offline=True)
     assert report["total"] == 30
     assert report["passed"] == 30
-    assert report["field_accuracy_pct"] == 100.0
+    assert report["sets"]["text"]["field_accuracy_pct"] == 100.0
     out = tmp_path / "results.json"
     save_eval_results(report, out)
     assert out.exists()

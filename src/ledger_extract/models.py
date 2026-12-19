@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
@@ -12,6 +12,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 DocumentType = Literal["invoice", "purchase_order", "claim"]
 DocumentStatus = Literal["needs_review", "posted", "rejected"]
+# Matches the Numeric(12, 2) columns.
+Money = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
 
 
 class Base(DeclarativeBase):
@@ -52,6 +54,9 @@ class ExtractedDocumentRecord(Base):
     reviewer_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     erp_entry_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -84,33 +89,37 @@ class LineItem(BaseModel):
 
 class ExtractionResult(BaseModel):
     document_type: DocumentType
-    vendor_name: str
-    document_number: str
-    po_number: str | None = None
-    issue_date: str
-    due_date: str | None = None
-    currency: str = "USD"
-    subtotal_amount: Decimal
-    tax_amount: Decimal
-    total_amount: Decimal
+    vendor_name: str = Field(max_length=200)
+    document_number: str = Field(max_length=64)
+    po_number: str | None = Field(default=None, max_length=64)
+    issue_date: str = Field(max_length=32)
+    due_date: str | None = Field(default=None, max_length=32)
+    currency: str = Field(default="USD", max_length=8)
+    subtotal_amount: Money
+    tax_amount: Money
+    total_amount: Money
     line_items: list[LineItem] = Field(default_factory=list)
     field_confidences: dict[str, float] = Field(default_factory=dict)
+    cost_usd: float = 0.0
 
 
 class ExtractDocumentRequest(BaseModel):
     source_id: str = Field(min_length=1, max_length=128)
     filename: str = Field(min_length=1, max_length=255)
-    content_text: str = Field(min_length=1)
+    content_text: str = Field(min_length=1, max_length=50_000)
 
 
 class ReviewApprovalRequest(BaseModel):
     reviewer_email: str = Field(min_length=3, max_length=200)
-    vendor_name: str | None = None
-    document_number: str | None = None
-    po_number: str | None = None
-    subtotal_amount: Decimal | None = None
-    tax_amount: Decimal | None = None
-    total_amount: Decimal | None = None
+    vendor_name: str | None = Field(default=None, min_length=1, max_length=200)
+    document_number: str | None = Field(default=None, min_length=1, max_length=64)
+    po_number: str | None = Field(
+        default=None, max_length=64, description="An empty string removes the PO reference"
+    )
+    issue_date: str | None = Field(default=None, min_length=1, max_length=32)
+    subtotal_amount: Money | None = None
+    tax_amount: Money | None = None
+    total_amount: Money | None = None
     override_po_variance: bool = False
 
 
@@ -139,3 +148,10 @@ class DocumentOutcome(BaseModel):
     review_reasons: list[str]
     reviewer_email: str | None
     erp_entry_id: str | None
+    model_name: str
+    latency_ms: int
+    cost_usd: float
+
+
+class DocumentDetail(DocumentOutcome):
+    source_text: str

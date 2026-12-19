@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -41,19 +42,27 @@ class Settings(BaseSettings):
 
     api_key: SecretStr = SecretStr(LOCAL_API_KEY)
     confidence_threshold: float = 0.85
+    no_po_review_limit: Decimal = Decimal("5000.00")
 
     azure_docintel_endpoint: str = ""
     azure_docintel_api_key: SecretStr = SecretStr("")
     azure_openai_endpoint: str = ""
     azure_openai_api_key: SecretStr = SecretStr("")
     azure_openai_deployment: str = "gpt-4o-mini"
+    azure_openai_reasoning_effort: str = ""
     azure_openai_api_version: str = "2024-10-21"
+
+    max_completion_tokens: int = 4000
+    input_cost_per_million: float = 0.15
+    output_cost_per_million: float = 0.60
+    ocr_cost_per_1000_pages: float = 1.50
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2"
 
     qbo_realm_id: str = ""
     qbo_access_token: SecretStr = SecretStr("")
+    qbo_expense_account_id: str = ""
     qbo_base_url: str = "https://sandbox-quickbooks.api.intuit.com"
 
     host: str = "127.0.0.1"
@@ -73,9 +82,13 @@ class Settings(BaseSettings):
         ):
             problems.append("AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY are required")
         if self.erp_backend == "quickbooks" and not (
-            self.qbo_realm_id and self.qbo_access_token.get_secret_value()
+            self.qbo_realm_id
+            and self.qbo_access_token.get_secret_value()
+            and self.qbo_expense_account_id
         ):
-            problems.append("QBO_REALM_ID and QBO_ACCESS_TOKEN are required")
+            problems.append(
+                "QBO_REALM_ID, QBO_ACCESS_TOKEN and QBO_EXPENSE_ACCOUNT_ID are required"
+            )
         if problems:
             raise ValueError("Invalid settings: " + "; ".join(problems))
         return self

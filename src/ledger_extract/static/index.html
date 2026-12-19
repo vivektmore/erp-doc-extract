@@ -3,34 +3,65 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Swanvik Ledger Extract — Review Workbench</title>
+  <title>Swanvik Ledger Extract</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #f4f6f9; color: #1b2430; }
-    header { background: #14365d; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
-    main { max-width: 1180px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 1fr 1.2fr; gap: 20px; }
-    section { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
-    textarea, input { width: 100%; box-sizing: border-box; padding: 8px; margin: 6px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; }
-    button { background: #14365d; color: #fff; border: 0; padding: 9px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-    .posted { background: #dcfce7; color: #166534; }
-    .needs_review { background: #fef3c7; color: #92400e; }
-    .rejected { background: #fee2e2; color: #991b1b; }
-    .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
-    footer { text-align: center; font-size: 12px; color: #64748b; padding: 18px; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: #eef1f5; color: #1b2430; }
+    header { background: #14365d; color: #fff; padding: 10px 20px; display: flex; gap: 16px; align-items: center; }
+    header b { font-size: 17px; }
+    header span { color: #b9cbe2; flex: 1; }
+    header input { width: 190px; }
+    main { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px 1fr 400px; gap: 12px; padding: 12px 12px 0; }
+    section { background: #fff; border: 1px solid #d8dee8; border-radius: 10px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .head { padding: 10px 14px; border-bottom: 1px solid #e5e9f0; display: flex; gap: 6px; align-items: center; font-weight: 600; }
+    .body { padding: 12px 14px; overflow: auto; flex: 1; }
+    input, textarea { width: 100%; padding: 7px 9px; border: 1px solid #c4cedc; border-radius: 6px; font: inherit; }
+    button, .upload { background: #14365d; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    button.tab, button.plain { background: #e8edf4; color: #14365d; }
+    button.tab { padding: 5px 10px; font-size: 13px; }
+    button.tab.on { background: #14365d; color: #fff; }
+    button.danger { background: #fff; color: #a32020; border: 1px solid #dfb4b4; }
+    :focus-visible { outline: 2px solid #2f80ed; outline-offset: 1px; }
+    .upload { display: block; text-align: center; }
+    .upload input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .row { display: block; width: 100%; text-align: left; background: #fff; color: inherit; font-weight: 400; border: 1px solid #e0e6ee; border-left: 4px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+    .row.on { background: #eaf2fd; border-color: #8db5e8; }
+    .row.posted { border-left-color: #1f9254; } .row.needs_review { border-left-color: #e09a1a; } .row.rejected { border-left-color: #c23b3b; }
+    .line { display: flex; justify-content: space-between; gap: 8px; }
+    .muted { color: #64748b; font-size: 12.5px; }
+    .badge { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .badge.posted { background: #d9f5e4; color: #14613a; } .badge.needs_review { background: #fdf0d2; color: #85560a; } .badge.rejected { background: #fbe0e0; color: #8f2020; }
+    .flag { background: #fdf4e0; border-left: 4px solid #e09a1a; border-radius: 6px; padding: 7px 10px; margin-bottom: 7px; }
+    .ok { background: #e6f7ed; border-left-color: #1f9254; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 10px 0; }
+    .fields label { font-size: 12.5px; color: #475569; }
+    .low input { border-color: #e09a1a; background: #fffaf0; }
+    #source img { width: 100%; border: 1px solid #e0e6ee; }
+    #source pre { white-space: pre-wrap; font: 13px/1.6 ui-monospace, Consolas, monospace; margin: 0; }
+    .bar { height: 7px; background: #e5eaf1; border-radius: 4px; margin-top: 6px; overflow: hidden; } .bar i { display: block; height: 100%; background: #2f6fb5; }
+    #notice { min-height: 20px; color: #a32020; margin-top: 6px; }
+    footer { text-align: center; font-size: 12px; color: #64748b; padding: 7px; }
+    @media (max-width: 1000px) { body { height: auto; } main { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <header>
-    <div><strong>Swanvik Ledger Extract</strong> — Swanvik Builders Accounting Pipeline</div>
-    <div>API Key: <input id="apiKey" value="lex_local_development_key_not_secret" style="width:260px;margin:0;" /></div>
+    <b>Swanvik Ledger Extract</b><span>Swanvik Builders, accounts payable</span>
+    <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" />
   </header>
   <main>
     <section>
-      <h2>Extract Document</h2>
-      <label>Filename</label>
-      <input id="filename" value="inv-apex-2026-88.pdf" />
-      <label>Document Text / OCR Output</label>
-      <textarea id="content" rows="10">Document Type: invoice
+      <div class="head" role="tablist">
+        <button class="tab on" data-tab="documents">Documents</button>
+        <button class="tab" data-tab="ledger">ERP ledger</button>
+        <button class="tab" data-tab="orders">Purchase orders</button>
+      </div>
+      <div class="body">
+        <div id="adder">
+          <label class="upload" id="uploadLabel">Upload invoice<input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg" /></label>
+          <details id="paste" style="margin-top:8px"><summary>Or paste the document text</summary>
+            <textarea id="content" rows="10" style="margin:8px 0">Document Type: invoice
 Vendor: Apex Concrete Mix
 Invoice Number: INV-AC-88
 PO Reference: PO-SB-1002
@@ -39,59 +70,118 @@ Issue Date: 2026-12-16
 Subtotal: $4800.00
 Tax: $384.00
 Total: $5184.00</textarea>
-      <button onclick="submitDoc()">Extract & Validate</button>
-      <h3 style="margin-top:20px;">Posted ERP Entries</h3>
-      <div id="erpList"></div>
+            <button id="submitText">Extract and check</button></details>
+          <div id="notice" role="status"></div>
+        </div>
+        <div id="list"></div>
+      </div>
     </section>
     <section>
-      <h2>Document Queue & Human Review</h2>
-      <button onclick="refreshAll()" style="margin-bottom:12px;">Refresh Queue</button>
-      <div id="docList"></div>
+      <div class="head" id="sourceHead">Source document</div>
+      <div class="body" id="source"><p class="muted">Upload an invoice or pick a document from the list.</p></div>
+    </section>
+    <section>
+      <div class="head">Extracted fields</div>
+      <div class="body" id="detail"></div>
     </section>
   </main>
-  <footer>All vendors, invoices, purchase orders, and contacts belong to fictional Swanvik Builders (Swanvik Group) and use synthetic data.</footer>
+  <footer>Swanvik Builders is a fictional construction company; all vendors, invoices and purchase orders are synthetic.</footer>
   <script>
-    const key = () => document.getElementById('apiKey').value;
-    async function submitDoc() {
-      const res = await fetch('/api/v1/documents/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-API-Key': key() },
-        body: JSON.stringify({
-          source_id: 'ui-' + Date.now(),
-          filename: document.getElementById('filename').value,
-          content_text: document.getElementById('content').value
-        })
-      });
-      await res.json();
-      await refreshAll();
+    const $ = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const money = (v, cur = 'USD') => `${esc(cur)} ${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+    $('apiKey').value = sessionStorage.getItem('ledgerApiKey') || (LOCAL ? 'lex_local_development_key_not_secret' : '');
+    const STATUS = { posted: 'Posted', needs_review: 'Needs review', rejected: 'Rejected' };
+    const FIELDS = [['vendor_name', 'Vendor'], ['document_number', 'Document number'], ['po_number', 'PO number'], ['issue_date', 'Issue date'], ['subtotal_amount', 'Subtotal'], ['tax_amount', 'Tax'], ['total_amount', 'Total']];
+    const label = (name) => (FIELDS.find(([f]) => f === name) || [0, name])[1];
+    const REASONS = {
+      total_math_mismatch: 'Subtotal plus tax does not equal the total', line_item_sum_mismatch: 'The lines do not add up to the subtotal',
+      duplicate_document: 'This vendor already sent a document with this number', po_amount_exceeded: 'Over the remaining purchase order balance',
+      unknown_po: 'The purchase order does not exist', po_vendor_mismatch: 'The purchase order belongs to another vendor', po_not_open: 'The purchase order is closed',
+      po_reference_missed: 'A purchase order is printed but was not extracted', no_po_over_limit: 'Large amount with no purchase order', currency_mismatch: 'Currency differs from the purchase order',
+      missing_vendor_name: 'No vendor name found', missing_document_number: 'No document number found', missing_issue_date: 'No issue date found', non_positive_total: 'The total is zero or missing',
+      extraction_failed: 'Could not be read automatically. Enter the fields by hand', erp_post_failed: 'The ERP did not accept it. Approve to try again', rejected: 'Rejected',
+    };
+    const explain = (reason) => {
+      const i = reason.indexOf(':'), code = i < 0 ? reason : reason.slice(0, i), rest = i < 0 ? '' : reason.slice(i + 1).trim();
+      if (code === 'low_confidence') { const [name, score] = rest.split('='); return Number(score) ? `${esc(label(name))} is hard to read (${Math.round(score * 100)}% confidence)` : `${esc(label(name))} does not match the text that was read`; }
+      return `${esc(REASONS[code] || code)}${rest ? `<div class="muted">${esc(rest.replaceAll('_', ' ').replaceAll('=', ' '))}</div>` : ''}`;
+    };
+    const images = new Map(); // previews of files uploaded in this tab
+    let tab = 'documents', docs = [], selected = null;
+
+    async function api(path, options = {}) {
+      const res = await fetch(`/api/v1/${path}`, { ...options, headers: { 'X-API-Key': $('apiKey').value, ...(options.body && !(options.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}) } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(res.status === 401 ? 'Enter a valid API key.' : typeof body.detail === 'string' ? body.detail : 'Check the values and try again.');
+      return body;
     }
-    async function approveDoc(id) {
-      await fetch(`/api/v1/documents/${id}/review`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-API-Key': key() },
-        body: JSON.stringify({ reviewer_email: 'ap-reviewer@swanvik.example.com', override_po_variance: true })
-      });
-      await refreshAll();
+    const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+    const notice = (text) => { $('notice').textContent = text; };
+
+    async function refresh() {
+      try {
+        if (tab === 'documents') {
+          docs = (await api('documents')).documents;
+          $('list').innerHTML = docs.map((d) => `<button class="row ${d.status} ${d.document_id === selected ? 'on' : ''}" data-id="${d.document_id}">
+            <span class="line"><b>${esc(d.vendor_name || 'Unread document')}</b><span class="badge ${d.status}">${STATUS[d.status]}</span></span>
+            <span class="line muted"><span>${esc(d.document_number || d.filename)}</span><span>${money(d.total_amount, d.currency)}</span></span></button>`).join('');
+        } else if (tab === 'ledger') {
+          $('list').innerHTML = (await api('erp/entries')).entries.map((e) => `<div class="row posted"><span class="line"><b>${esc(e.vendor_name)}</b><span>${money(e.total_amount, e.currency)}</span></span><span class="line muted"><span>${esc(e.document_number)}</span><span>${esc(e.erp_entry_id)}</span></span></div>`).join('');
+        } else {
+          $('list').innerHTML = (await api('purchase-orders')).purchase_orders.map((p) => `<div class="row"><span class="line"><b>${esc(p.po_number)}</b><span class="muted">${esc(p.status)}</span></span><div>${esc(p.vendor_name)}</div><div class="muted">${money(p.billed_to_date)} billed of ${money(p.authorized_amount)}</div><div class="bar"><i style="width:${Math.min(100, (p.billed_to_date / p.authorized_amount) * 100)}%"></i></div></div>`).join('');
+        }
+        sessionStorage.setItem('ledgerApiKey', $('apiKey').value);
+        if ($('notice').textContent.includes('API key')) notice('');
+      } catch (err) { $('list').innerHTML = ''; notice(err.message); }
     }
-    async function refreshAll() {
-      const [docsRes, erpRes] = await Promise.all([
-        fetch('/api/v1/documents', { headers: { 'X-API-Key': key() } }),
-        fetch('/api/v1/erp/entries', { headers: { 'X-API-Key': key() } })
-      ]);
-      const docs = (await docsRes.json()).documents || [];
-      const erp = (await erpRes.json()).entries || [];
-      document.getElementById('docList').innerHTML = docs.map(d => `
-        <div class="card">
-          <strong>#${d.document_id} ${d.vendor_name} (${d.document_number})</strong>
-          <span class="badge ${d.status}">${d.status}</span>
-          <div>Total: ${d.currency} ${d.total_amount} | PO: ${d.po_number || 'None'} | ERP: ${d.erp_entry_id || 'Pending'}</div>
-          ${d.review_reasons.length ? `<div style="color:#92400e;font-size:13px;">Flags: ${d.review_reasons.join(', ')}</div>` : ''}
-          ${d.status === 'needs_review' ? `<button style="margin-top:8px;" onclick="approveDoc(${d.document_id})">Approve & Post to ERP</button>` : ''}
-        </div>`).join('');
-      document.getElementById('erpList').innerHTML = erp.map(e => `
-        <div class="card"><strong>${e.erp_entry_id}</strong> — ${e.vendor_name} (${e.document_number}) · ${e.currency} ${e.total_amount}</div>`).join('');
+
+    async function open(id) {
+      selected = id;
+      const d = await api(`documents/${id}`), editable = d.status === 'needs_review';
+      $('sourceHead').textContent = d.filename;
+      $('source').innerHTML = images.has(id) ? `<img src="${images.get(id)}" alt="Uploaded document" />` : `<pre>${esc(d.source_text || 'No text could be read.')}</pre>`;
+      $('detail').innerHTML = `
+        ${d.review_reasons.map((r) => `<div class="flag">${explain(r)}</div>`).join('')}
+        ${d.status === 'posted' ? `<div class="flag ok">${d.reviewer_email ? `Approved by ${esc(d.reviewer_email)}` : 'All checks passed'}. Posted as ${esc(d.erp_entry_id)}</div>` : ''}
+        <form id="form"><div class="fields">${FIELDS.map(([f, text]) => `<label class="${(d.field_confidences[f] ?? 1) < 0.85 ? 'low' : ''}">${text}<input name="${f}" value="${esc(d[f])}" ${editable ? '' : 'readonly'} /></label>`).join('')}</div>
+        ${d.line_items.length ? `<div class="muted">${d.line_items.map((l) => `<div class="line"><span>${esc(l.quantity)} × ${esc(l.description)}</span><span>${money(l.amount, d.currency)}</span></div>`).join('')}</div>` : ''}
+        ${editable ? `${d.review_reasons.some((r) => r.startsWith('po_amount_exceeded')) ? '<label style="display:block;margin-top:10px"><input type="checkbox" name="override" style="width:auto" /> Allow this invoice to exceed the PO</label>' : ''}
+          <div style="display:flex;gap:8px;margin-top:12px"><button>Approve and post</button><button type="button" class="danger" id="reject">Reject</button></div>
+          <div id="formError" role="alert" style="color:#a32020;margin-top:8px"></div>` : ''}</form>
+        <p class="muted">${esc(d.model_name)} · ${(d.latency_ms / 1000).toFixed(1)} s · $${d.cost_usd.toFixed(4)}</p>`;
+      document.querySelectorAll('#list .row').forEach((row) => row.classList.toggle('on', Number(row.dataset.id) === id));
+      const finish = async (path, body) => {
+        try { await post(`documents/${id}/${path}`, { reviewer_email: 'ap-reviewer@swanvik.example.com', ...body }); await refresh(); await open(id); } catch (err) {
+          $('formError').innerHTML = err.message.replace('Review validation failed: ', '').split(/, (?=[a-z_]+(?::|$))/).map(explain).join('');
+        }
+      };
+      $('form').onsubmit = (e) => {
+        e.preventDefault(); if (!editable) return;
+        const form = new FormData(e.target), body = { override_po_variance: form.has('override') };
+        for (const [f] of FIELDS) if (form.get(f) !== String(d[f] ?? '')) body[f] = form.get(f);
+        finish('review', body);
+      };
+      if (editable) $('reject').onclick = () => finish('reject', { reason: 'Rejected in review' });
     }
-    refreshAll();
+
+    async function add(send, file) {
+      notice(''); $('uploadLabel').firstChild.textContent = 'Reading…';
+      try {
+        const d = await send();
+        if (file && file.type.startsWith('image/')) images.set(d.document_id, URL.createObjectURL(file));
+        await refresh(); await open(d.document_id);
+      } catch (err) { notice(err.message); }
+      $('uploadLabel').firstChild.textContent = 'Upload invoice'; $('file').value = '';
+    }
+    $('file').onchange = (e) => { const file = e.target.files[0]; if (file) add(() => api(`documents/upload?filename=${encodeURIComponent(file.name)}`, { method: 'POST', body: file }), file); };
+    $('submitText').onclick = () => add(() => post('documents/extract', { source_id: `ui-${Date.now()}`, filename: 'pasted-text.txt', content_text: $('content').value }));
+    $('list').onclick = (e) => { const row = e.target.closest('[data-id]'); if (row) open(Number(row.dataset.id)); };
+    $('apiKey').onchange = refresh;
+    document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => { tab = b.dataset.tab; document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === b)); $('adder').hidden = tab !== 'documents'; refresh(); }; });
+    fetch('/health').then((r) => r.json()).then((h) => { if (!h.file_upload) { $('uploadLabel').hidden = true; $('uploadLabel').style.display = 'none'; $('paste').open = true; } });
+    refresh();
   </script>
 </body>
 </html>
