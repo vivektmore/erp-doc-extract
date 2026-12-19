@@ -48,7 +48,7 @@ def create_app(
     app = FastAPI(title="Swanvik Ledger Extract", version="0.1.0")
 
     def _require_key(x_api_key: str | None) -> None:
-        if not x_api_key or not hmac.compare_digest(x_api_key, cfg.api_key):
+        if not x_api_key or not hmac.compare_digest(x_api_key, cfg.api_key.get_secret_value()):
             raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
     @app.get("/", response_class=HTMLResponse)

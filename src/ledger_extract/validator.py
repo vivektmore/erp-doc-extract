@@ -24,6 +24,7 @@ def validate_extraction(
     matched_po: PurchaseOrderRecord | None,
     is_duplicate: bool,
     override_po_variance: bool = False,
+    po_billed_to_date: Decimal = Decimal("0.00"),
 ) -> ValidationReport:
     reasons: list[str] = []
 
@@ -53,23 +54,31 @@ def validate_extraction(
             f"number={extraction.document_number}"
         )
 
-    if extraction.po_number and not override_po_variance:
+    if extraction.po_number:
         if matched_po is None:
             reasons.append(f"unknown_po: {extraction.po_number}")
         else:
+            po_status = matched_po.status or "open"  # column default applies on insert
+            if po_status != "open":
+                reasons.append(f"po_not_open: {matched_po.po_number} status={po_status}")
             if matched_po.vendor_name.lower() != extraction.vendor_name.lower():
                 reasons.append(
                     f"po_vendor_mismatch: po_vendor={matched_po.vendor_name} "
                     f"doc_vendor={extraction.vendor_name}"
                 )
-            max_allowed = (matched_po.authorized_amount * PO_OVERAGE_RATIO).quantize(
-                Decimal("0.01")
-            )
-            if extraction.total_amount > max_allowed:
-                reasons.append(
-                    f"po_amount_exceeded: total={extraction.total_amount} "
-                    f"authorized={matched_po.authorized_amount}"
+            # Only the amount variance can be waived by a reviewer; vendor, status and
+            # existence checks always apply.
+            if not override_po_variance:
+                max_allowed = (matched_po.authorized_amount * PO_OVERAGE_RATIO).quantize(
+                    Decimal("0.01")
                 )
+                billed_after = po_billed_to_date + extraction.total_amount
+                if billed_after > max_allowed:
+                    reasons.append(
+                        f"po_amount_exceeded: total={extraction.total_amount} "
+                        f"billed_to_date={po_billed_to_date} "
+                        f"authorized={matched_po.authorized_amount}"
+                    )
 
     for field_name, score in sorted(extraction.field_confidences.items()):
         if score < confidence_threshold:

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError as PydanticValidationError
 
 from ledger_extract.config import Settings
 from ledger_extract.erp_connector import LocalMockERPConnector, build_erp_connector
-from ledger_extract.errors import ProviderError
 from ledger_extract.extractors import FakeExtractor, OllamaExtractor, build_extractor
 
 
@@ -36,9 +36,9 @@ def test_fake_extractor_parses_invoice_po_and_claim() -> None:
 def test_builders_validate_missing_credentials() -> None:
     assert isinstance(build_extractor(Settings(extractor_provider="fake")), FakeExtractor)
     assert isinstance(build_extractor(Settings(extractor_provider="ollama")), OllamaExtractor)
-    with pytest.raises(ProviderError):
-        build_extractor(Settings(extractor_provider="azure"))
+    with pytest.raises(PydanticValidationError, match="AZURE_OPENAI_API_KEY"):
+        Settings(extractor_provider="azure")
 
     assert isinstance(build_erp_connector(Settings(erp_backend="mock_erp")), LocalMockERPConnector)
-    with pytest.raises(ProviderError):
-        build_erp_connector(Settings(erp_backend="quickbooks"))
+    with pytest.raises(PydanticValidationError, match="QBO_ACCESS_TOKEN"):
+        Settings(erp_backend="quickbooks")
