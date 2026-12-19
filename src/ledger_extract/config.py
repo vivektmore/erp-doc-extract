@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def find_project_dir(working_dir: Path) -> Path:
+    """Folder with alembic.ini, migrations/ and evals/: the working directory, else the checkout.
+
+    In the container the package is installed in site-packages, away from those files.
+    """
+    if (working_dir / "alembic.ini").is_file():
+        return working_dir
+    return PACKAGE_DIR.parents[1]
+
+
+PROJECT_DIR = find_project_dir(Path.cwd())
 
 # Public local-only defaults; production refuses to start with them.
 LOCAL_API_KEY = "lex_local_development_key_not_secret"

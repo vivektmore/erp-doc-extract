@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
@@ -11,7 +10,7 @@ from psycopg import sql
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from ledger_extract.config import Settings
+from ledger_extract.config import PROJECT_DIR, Settings
 from ledger_extract.db import build_engine, build_session_factory, session_scope
 from ledger_extract.erp_connector import LocalMockERPConnector
 from ledger_extract.extractors import FakeExtractor
@@ -23,8 +22,6 @@ from ledger_extract.models import (
 )
 from ledger_extract.service import LedgerExtractService
 
-ALEMBIC_INI_PATH = Path(__file__).resolve().parents[2] / "alembic.ini"
-
 
 def run_migrations(database_url: str) -> None:
     if database_url.startswith("sqlite"):
@@ -33,7 +30,8 @@ def run_migrations(database_url: str) -> None:
         engine.dispose()
         return
 
-    cfg = Config(str(ALEMBIC_INI_PATH))
+    cfg = Config(str(PROJECT_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(PROJECT_DIR / "migrations"))
     cfg.set_main_option("sqlalchemy.url", database_url)
     command.upgrade(cfg, "head")
 
