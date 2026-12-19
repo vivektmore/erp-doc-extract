@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,6 +15,8 @@ from ledger_extract.db import session_scope
 from ledger_extract.erp_connector import ERPConnector
 from ledger_extract.errors import NotFoundError, ValidationError
 from ledger_extract.extractors import DocumentExtractor
+from ledger_extract.log_setup import JsonStderrFormatter as JsonStderrFormatter
+from ledger_extract.log_setup import configure_logging as configure_logging
 from ledger_extract.models import (
     DocumentOutcome,
     ERPEntryRecord,
@@ -30,25 +31,6 @@ from ledger_extract.models import (
 from ledger_extract.validator import validate_extraction
 
 logger = logging.getLogger("ledger_extract")
-
-
-class JsonStderrFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        payload = {
-            "ts": datetime.now(UTC).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        return json.dumps(payload)
-
-
-def configure_logging(level: str = "INFO") -> None:
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(JsonStderrFormatter())
-    root = logging.getLogger()
-    root.handlers = [handler]
-    root.setLevel(level.upper())
 
 
 def _to_outcome(doc: ExtractedDocumentRecord) -> DocumentOutcome:
