@@ -1,4 +1,4 @@
-# CLAUDE.md — Swanvik Ledger Extract (`erp-doc-extract`)
+# CLAUDE.md — Swanvik Ledger Extract (`ledgerextract-azure-docai`)
 
 Document extraction, deterministic accounting validation, human review, and ERP/QuickBooks posting for **Swanvik Builders**.
 Swanvik Builders is a fictional construction company (part of Swanvik Group); all data is synthetic.

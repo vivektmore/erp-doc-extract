@@ -16,7 +16,7 @@ variable "image" {
 
 variable "github_repo" {
   type        = string
-  default     = "vivektmore/erp-doc-extract"
+  default     = "vivektmore/ledgerextract-azure-docai"
   description = "Repository part of GitHub's OIDC subject: owner/name, or owner@<owner-id>/name@<repo-id> when the repository uses immutable IDs"
 }
 

@@ -216,7 +216,7 @@ wheels = [
 ]
 
 [[package]]
-name = "erp-doc-extract"
+name = "ledgerextract-azure-docai"
 version = "1.0.0"
 source = { editable = "." }
 dependencies = [

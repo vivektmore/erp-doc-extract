@@ -18,4 +18,4 @@ monthly_budget_usd    = 40
 budget_contact_emails = ["you@example.com"]
 
 # owner/name, or owner@<owner-id>/name@<repo-id> when GitHub uses immutable IDs.
-github_repo = "<github-owner>/erp-doc-extract"
+github_repo = "<github-owner>/ledgerextract-azure-docai"

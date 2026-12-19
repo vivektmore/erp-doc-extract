@@ -1,6 +1,6 @@
 # Swanvik Ledger Extract
 
-[![CI](https://github.com/vivektmore/erp-doc-extract/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vivektmore/erp-doc-extract/actions/workflows/ci.yml)
+[![CI](https://github.com/vivektmore/ledgerextract-azure-docai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vivektmore/ledgerextract-azure-docai/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 

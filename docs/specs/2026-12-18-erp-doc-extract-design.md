@@ -1,4 +1,4 @@
-# Design Spec — Swanvik Ledger Extract (`erp-doc-extract`)
+# Design Spec — Swanvik Ledger Extract (`ledgerextract-azure-docai`)
 
 - **Status:** Accepted
 - **Date:** 2026-12-18
