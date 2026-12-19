@@ -100,3 +100,47 @@ def test_ingest_review_and_reject_lifecycle(
     assert len(svc.list_documents()) == 3
     assert len(svc.list_erp_entries()) == 2
     assert len(svc.list_purchase_orders()) == 3
+
+
+def test_second_invoice_cannot_bill_past_the_po_balance(
+    session_factory: sessionmaker[Session], settings: Settings
+) -> None:
+    svc = LedgerExtractService(
+        session_factory=session_factory,
+        extractor=FakeExtractor(),
+        erp=LocalMockERPConnector(),
+        settings=settings,
+    )
+
+    def invoice(number: str, total: str) -> ExtractDocumentRequest:
+        return ExtractDocumentRequest(
+            source_id=f"bal-{number}",
+            filename=f"{number}.pdf",
+            content_text=(
+                "Document Type: invoice\nVendor: Summit Electrical Works\n"
+                f"Invoice Number: {number}\nPO Reference: PO-SB-1003\n"
+                f"Subtotal: ${total}\nTax: $0.00\nTotal: ${total}"
+            ),
+        )
+
+    first = svc.ingest_document(invoice("INV-B1", "4000.00"))
+    assert first.status == "posted"
+
+    # PO-SB-1003 authorizes $5,000 (+5%); $4,000 is already billed.
+    second = svc.ingest_document(invoice("INV-B2", "2000.00"))
+    assert second.status == "needs_review"
+    assert any(r.startswith("po_amount_exceeded") for r in second.review_reasons)
+
+    # A different-case vendor name is still a duplicate.
+    dup = svc.ingest_document(
+        ExtractDocumentRequest(
+            source_id="bal-dup",
+            filename="dup.pdf",
+            content_text=(
+                "Document Type: invoice\nVendor: SUMMIT ELECTRICAL WORKS\n"
+                "Invoice Number: INV-B1\nPO Reference: PO-SB-1003\n"
+                "Subtotal: $10.00\nTax: $0.00\nTotal: $10.00"
+            ),
+        )
+    )
+    assert any(r.startswith("duplicate_document") for r in dup.review_reasons)

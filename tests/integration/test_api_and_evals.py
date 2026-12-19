@@ -19,7 +19,7 @@ def test_api_endpoints_and_auth(session_factory: sessionmaker[Session], settings
     assert client.get("/health").json()["status"] == "ok"
     assert client.get("/api/v1/documents").status_code == 401
 
-    headers = {"X-API-Key": settings.api_key}
+    headers = {"X-API-Key": settings.api_key.get_secret_value()}
     res = client.post(
         "/api/v1/documents/extract",
         headers=headers,

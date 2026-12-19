@@ -112,7 +112,7 @@ def bootstrap(settings: Settings) -> None:
     run_migrations(settings.database_url_admin)
     admin_engine = build_engine(settings.database_url_admin)
     try:
-        ensure_postgres_app_role(admin_engine, settings.postgres_app_password)
+        ensure_postgres_app_role(admin_engine, settings.postgres_app_password.get_secret_value())
         factory = build_session_factory(admin_engine)
         seed_initial_data(factory, settings)
     finally:

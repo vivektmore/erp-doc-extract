@@ -64,7 +64,7 @@ Python 3.12, `uv`, FastAPI, SQLAlchemy 2.x, Alembic, PostgreSQL 16, Pydantic v2,
 - `docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md`
 
 ## Deploy to Azure
-Provision the Azure Container App (with Postgres 16 sidecar and `min_replicas = 0`) from `infra/` via `terraform init && terraform apply`, then push a semantic version tag (`git tag v1.0.0 && git push origin v1.0.0`) to trigger `.github/workflows/deploy.yml` (GHCR push, Azure OIDC update, and `/health` + smoke verification). Tear down all cloud resources cleanly at any time with `terraform destroy` inside `infra/`.
+Provision the Azure Container App (with Postgres 16 sidecar and `min_replicas = 0`) from `infra/` via `terraform init && terraform apply` (set `budget_contact_emails` in a git-ignored `terraform.tfvars` so the $20/$40 budget alerts reach you), then push a semantic version tag (`git tag v1.0.0 && git push origin v1.0.0`) to trigger `.github/workflows/deploy.yml` (GHCR push, Azure OIDC update, and `/health` + smoke verification). Tear down all cloud resources cleanly at any time with `terraform destroy` inside `infra/`.
 
 ## Possible Next Steps
 - Connect a QuickBooks Online sandbox OAuth token and Azure Document Intelligence PDF layout endpoint.
@@ -72,7 +72,7 @@ Provision the Azure Container App (with Postgres 16 sidecar and `min_replicas = 
 
 ## Production & Engineering Standards
 - **Privacy-Safe Financial & PII Logging:** A shared redaction filter ([`log_setup.py`](src/ledger_extract/log_setup.py)) scrubs URL query strings, `Authorization` headers, API keys, emails, phone numbers, and IBAN/bank identifiers before log emission, verified by unit tests ([`test_logging.py`](tests/unit/test_logging.py)).
-- **Deterministic Accounting Guardrails:** Exact `Decimal` line-item/tax math, PO vendor and 5% balance checks, duplicate `(vendor, document_number)` blocking, and `< 0.85` confidence review routing are enforced in Python ([`validator.py`](src/ledger_extract/validator.py)) outside the model.
+- **Deterministic Accounting Guardrails:** Exact `Decimal` line-item/tax math, PO vendor, open-status and cumulative 5% balance checks, duplicate `(vendor, document_number)` blocking, and `< 0.85` confidence review routing are enforced in Python ([`validator.py`](src/ledger_extract/validator.py)) outside the model.
 - **Pluggable Extraction & Idempotent ERP Posting:** Clean protocols separate OCR/LLM extractors ([`extractors.py`](src/ledger_extract/extractors.py)) from idempotent ERP connectors ([`erp_connector.py`](src/ledger_extract/erp_connector.py)), keeping local runs zero-key while swapping cleanly to Azure Document Intelligence and QuickBooks Online.
 - **Automated Quality Gates & Offline Benchmark:** Every pull request runs `ruff`, `mypy --strict`, `pytest` (`>= 80%` branch coverage gate), real PostgreSQL tests, a 30-document extraction/validation benchmark ([`evals/dataset.json`](evals/dataset.json)), `gitleaks`, Docker build verification, and Terraform validation ([`ci.yml`](.github/workflows/ci.yml)).
 - **Least-Privilege Data & Zero-Secret Azure Delivery:** Database migrations ([`migrations/`](migrations/)) enforce a least-privilege application role, `compose.yaml` binds ports strictly to `127.0.0.1`, and [`deploy.yml`](.github/workflows/deploy.yml) gates releases on CI using passwordless Azure OIDC against [`infra/`](infra/) Terraform.

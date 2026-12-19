@@ -66,7 +66,7 @@ class QuickBooksOnlineConnector:
     """QuickBooks Online Bill API connector (sandbox or production)."""
 
     def __init__(self, settings: Settings) -> None:
-        if not settings.qbo_realm_id or not settings.qbo_access_token:
+        if not settings.qbo_realm_id or not settings.qbo_access_token.get_secret_value():
             raise ProviderError("QBO_REALM_ID and QBO_ACCESS_TOKEN are required")
         self._settings = settings
 
@@ -88,7 +88,7 @@ class QuickBooksOnlineConnector:
             ],
         }
         headers = {
-            "Authorization": f"Bearer {self._settings.qbo_access_token}",
+            "Authorization": f"Bearer {self._settings.qbo_access_token.get_secret_value()}",
             "Accept": "application/json",
             "Content-Type": "application/json",
         }

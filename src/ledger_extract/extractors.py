@@ -128,7 +128,10 @@ class AzureDocIntelExtractor:
     """Azure OpenAI JSON extractor (pair with Azure Document Intelligence OCR upstream)."""
 
     def __init__(self, settings: Settings) -> None:
-        if not settings.azure_openai_endpoint or not settings.azure_openai_api_key:
+        if (
+            not settings.azure_openai_endpoint
+            or not settings.azure_openai_api_key.get_secret_value()
+        ):
             raise ProviderError("AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY are required")
         self._settings = settings
         self.model_name = settings.azure_openai_deployment
@@ -153,7 +156,7 @@ class AzureDocIntelExtractor:
                 {"role": "user", "content": f"Filename: {filename}\n\n{content_text}"},
             ],
         }
-        headers = {"api-key": self._settings.azure_openai_api_key}
+        headers = {"api-key": self._settings.azure_openai_api_key.get_secret_value()}
         try:
             with httpx.Client(timeout=30.0) as client:
                 resp = client.post(url, json=payload, headers=headers)

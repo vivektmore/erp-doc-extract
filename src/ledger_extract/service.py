@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ledger_extract.config import Settings
@@ -31,6 +32,19 @@ from ledger_extract.models import (
 from ledger_extract.validator import validate_extraction
 
 logger = logging.getLogger("ledger_extract")
+
+
+def _po_billed_to_date(session: Session, po_number: str | None, exclude_id: int | None) -> Decimal:
+    """Sum of totals already posted against a PO (the PO's consumed balance)."""
+    if not po_number:
+        return Decimal("0.00")
+    query = select(func.coalesce(func.sum(ExtractedDocumentRecord.total_amount), 0)).where(
+        ExtractedDocumentRecord.po_number == po_number,
+        ExtractedDocumentRecord.status == "posted",
+    )
+    if exclude_id is not None:
+        query = query.where(ExtractedDocumentRecord.id != exclude_id)
+    return Decimal(str(session.scalar(query) or 0))
 
 
 def _to_outcome(doc: ExtractedDocumentRecord) -> DocumentOutcome:
@@ -90,7 +104,8 @@ class LedgerExtractService:
             duplicate = (
                 session.scalar(
                     select(ExtractedDocumentRecord.id).where(
-                        ExtractedDocumentRecord.vendor_name == extracted.vendor_name,
+                        func.lower(ExtractedDocumentRecord.vendor_name)
+                        == extracted.vendor_name.lower(),
                         ExtractedDocumentRecord.document_number == extracted.document_number,
                         ExtractedDocumentRecord.status != "rejected",
                     )
@@ -102,6 +117,7 @@ class LedgerExtractService:
                 confidence_threshold=self._settings.confidence_threshold,
                 matched_po=matched_po,
                 is_duplicate=duplicate,
+                po_billed_to_date=_po_billed_to_date(session, extracted.po_number, None),
             )
 
             now = datetime.now(UTC)
@@ -185,7 +201,7 @@ class LedgerExtractService:
                 session.scalar(
                     select(ExtractedDocumentRecord.id).where(
                         ExtractedDocumentRecord.id != doc.id,
-                        ExtractedDocumentRecord.vendor_name == doc.vendor_name,
+                        func.lower(ExtractedDocumentRecord.vendor_name) == doc.vendor_name.lower(),
                         ExtractedDocumentRecord.document_number == doc.document_number,
                         ExtractedDocumentRecord.status == "posted",
                     )
@@ -198,6 +214,7 @@ class LedgerExtractService:
                 matched_po=matched_po,
                 is_duplicate=duplicate,
                 override_po_variance=req.override_po_variance,
+                po_billed_to_date=_po_billed_to_date(session, doc.po_number, doc.id),
             )
             if not report.passed:
                 raise ValidationError(f"Review validation failed: {', '.join(report.reasons)}")
