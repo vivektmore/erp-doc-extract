@@ -18,9 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Original package name, kept after the repository rename so the running
-  # container app keeps pulling the same public package.
-  IMAGE: ghcr.io/vivektmore/erp-doc-extract
+  IMAGE: ghcr.io/vivektmore/ledgerextract-azure-docai
 
 jobs:
   ci:
@@ -87,15 +85,15 @@ jobs:
       - name: Update the app container
         run: |
           az containerapp update \
-            --name ca-erp-doc-extract \
-            --resource-group rg-erp-doc-extract \
+            --name ca-ledgerextract-azure-docai \
+            --resource-group rg-ledgerextract-azure-docai \
             --container-name app \
             --image "${IMAGE}:${{ needs.image.outputs.sha_tag }}" \
             --output none
 
       - name: Smoke test /health
         run: |
-          FQDN=$(az containerapp show --name ca-erp-doc-extract --resource-group rg-erp-doc-extract --query properties.configuration.ingress.fqdn -o tsv)
+          FQDN=$(az containerapp show --name ca-ledgerextract-azure-docai --resource-group rg-ledgerextract-azure-docai --query properties.configuration.ingress.fqdn -o tsv)
           # Run logs are public; keep the app address out of them.
           echo "::add-mask::${FQDN}"
           # The first request after an idle spell waits for a cold start (Postgres + app).
