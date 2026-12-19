@@ -18,6 +18,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Original package name, kept after the repository rename so the running
+  # container app keeps pulling the same public package.
   IMAGE: ghcr.io/vivektmore/erp-doc-extract
 
 jobs:

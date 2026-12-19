@@ -1,5 +1,5 @@
 [project]
-name = "erp-doc-extract"
+name = "ledgerextract-azure-docai"
 version = "1.0.0"
 description = "Swanvik Ledger Extract: OCR + LLM document extraction, validation, human review, and ERP posting for Swanvik Builders."
 readme = "README.md"

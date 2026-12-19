@@ -1,4 +1,4 @@
-# Implementation Plan — Swanvik Ledger Extract (`erp-doc-extract`)
+# Implementation Plan — Swanvik Ledger Extract (`ledgerextract-azure-docai`)
 
 > Companion to `docs/specs/2026-12-18-erp-doc-extract-design.md`.
 
