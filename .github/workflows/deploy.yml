@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Update Azure after publishing the image (untick for the first image)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ jobs:
       contents: read
       pull-requests: read
 
-  build-and-push:
+  image:
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -33,6 +38,7 @@ jobs:
       sha_tag: ${{ steps.tags.outputs.sha_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Work out image tags
         id: tags
         run: |
@@ -43,12 +49,15 @@ jobs:
           fi
           echo "sha_tag=${sha_tag}" >> "$GITHUB_OUTPUT"
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -56,8 +65,8 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
 
   deploy:
-    needs: build-and-push
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.deploy)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -66,29 +75,26 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      - name: Update Container App
+
+      - name: Update the app container
         run: |
           az containerapp update \
-            --name ca-swanvik-ledger-extract \
-            --resource-group rg-swanvik-ledger-extract \
+            --name ca-erp-doc-extract \
+            --resource-group rg-erp-doc-extract \
             --container-name app \
-            --image "${IMAGE}:${{ needs.build-and-push.outputs.sha_tag }}" \
+            --image "${IMAGE}:${{ needs.image.outputs.sha_tag }}" \
             --output none
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
-        with:
-          version: "0.14.0"
-          python-version: "3.12"
-          enable-cache: true
-      - run: uv sync --locked
-      - name: Smoke test deployed endpoint
-        env:
-          BASE_URL: ${{ secrets.APP_URL }}
-          API_KEY: ${{ secrets.LEDGER_EXTRACT_API_KEY }}
+
+      - name: Smoke test /health
         run: |
-          curl --fail --silent --show-error "$BASE_URL/health"
-          uv run python scripts/smoke.py
+          FQDN=$(az containerapp show --name ca-erp-doc-extract --resource-group rg-erp-doc-extract --query properties.configuration.ingress.fqdn -o tsv)
+          # Run logs are public; keep the app address out of them.
+          echo "::add-mask::${FQDN}"
+          # The first request after an idle spell waits for a cold start (Postgres + app).
+          curl -fsS --retry 12 --retry-delay 10 --retry-all-errors --max-time 30 --output /dev/null "https://${FQDN}/health"

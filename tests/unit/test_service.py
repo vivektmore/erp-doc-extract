@@ -35,7 +35,7 @@ def test_ingest_review_and_reject_lifecycle(
         content_text=(
             "Document Type: invoice\nVendor: Redwood Timber Supply\n"
             "Invoice Number: INV-S1\nPO Reference: PO-SB-1001\n"
-            "Subtotal: $1000.00\nTax: $80.00\nTotal: $1080.00"
+            "Issue Date: 2026-12-12\nSubtotal: $1000.00\nTax: $80.00\nTotal: $1080.00"
         ),
     )
     out1 = svc.ingest_document(req)
@@ -51,7 +51,7 @@ def test_ingest_review_and_reject_lifecycle(
             content_text=(
                 "Document Type: invoice\nVendor: Apex Concrete Mix\n"
                 "Invoice Number: INV-S2\nPO Reference: PO-SB-1002\n"
-                "Subtotal: $500.00\nTax: $40.00\nTotal: $600.00"
+                "Issue Date: 2026-12-12\nSubtotal: $500.00\nTax: $40.00\nTotal: $600.00"
             ),
         )
     )
@@ -84,7 +84,7 @@ def test_ingest_review_and_reject_lifecycle(
             filename="blurry.pdf",
             content_text=(
                 "Document Type: claim\nNotes: blurry scan\nContractor: Crew\n"
-                "Claim Number: CLM-S3\nTotal: $200.00"
+                "Claim Number: CLM-S3\nIssue Date: 2026-12-12\nTotal: $200.00"
             ),
         )
     )
@@ -119,7 +119,7 @@ def test_second_invoice_cannot_bill_past_the_po_balance(
             content_text=(
                 "Document Type: invoice\nVendor: Summit Electrical Works\n"
                 f"Invoice Number: {number}\nPO Reference: PO-SB-1003\n"
-                f"Subtotal: ${total}\nTax: $0.00\nTotal: ${total}"
+                f"Issue Date: 2026-12-12\nSubtotal: ${total}\nTax: $0.00\nTotal: ${total}"
             ),
         )
 
@@ -139,7 +139,7 @@ def test_second_invoice_cannot_bill_past_the_po_balance(
             content_text=(
                 "Document Type: invoice\nVendor: SUMMIT ELECTRICAL WORKS\n"
                 "Invoice Number: INV-B1\nPO Reference: PO-SB-1003\n"
-                "Subtotal: $10.00\nTax: $0.00\nTotal: $10.00"
+                "Issue Date: 2026-12-12\nSubtotal: $10.00\nTax: $0.00\nTotal: $10.00"
             ),
         )
     )

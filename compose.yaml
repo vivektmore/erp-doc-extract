@@ -16,13 +16,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    env_file: .env
     environment:
-      EXTRACTOR_PROVIDER: fake
-      ERP_BACKEND: mock_erp
       DATABASE_URL_ADMIN: postgresql+psycopg://ledger:ledger_local_dev_password@postgres:5432/ledger
       DATABASE_URL_APP: postgresql+psycopg://ledger_app:local-app-pw@postgres:5432/ledger
       POSTGRES_APP_PASSWORD: local-app-pw
-      API_KEY: lex_local_development_key_not_secret
       HOST: 0.0.0.0
       PORT: 8000
     ports:

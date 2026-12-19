@@ -25,6 +25,8 @@ def validate_extraction(
     is_duplicate: bool,
     override_po_variance: bool = False,
     po_billed_to_date: Decimal = Decimal("0.00"),
+    no_po_review_limit: Decimal | None = None,
+    unreported_po: str | None = None,
 ) -> ValidationReport:
     reasons: list[str] = []
 
@@ -32,6 +34,8 @@ def validate_extraction(
         reasons.append("missing_vendor_name")
     if not extraction.document_number or extraction.document_number == "UNKNOWN":
         reasons.append("missing_document_number")
+    if not extraction.issue_date:
+        reasons.append("missing_issue_date")
     if extraction.total_amount <= Decimal("0.00"):
         reasons.append("non_positive_total")
 
@@ -54,6 +58,18 @@ def validate_extraction(
             f"number={extraction.document_number}"
         )
 
+    if unreported_po:
+        reasons.append(f"po_reference_missed: {unreported_po} is printed on the document")
+    if (
+        extraction.po_number is None
+        and extraction.document_type != "purchase_order"
+        and no_po_review_limit is not None
+        and extraction.total_amount > no_po_review_limit
+    ):
+        reasons.append(
+            f"no_po_over_limit: total={extraction.total_amount} limit={no_po_review_limit}"
+        )
+
     if extraction.po_number:
         if matched_po is None:
             reasons.append(f"unknown_po: {extraction.po_number}")
@@ -65,6 +81,11 @@ def validate_extraction(
                 reasons.append(
                     f"po_vendor_mismatch: po_vendor={matched_po.vendor_name} "
                     f"doc_vendor={extraction.vendor_name}"
+                )
+            if (matched_po.currency or "USD") != extraction.currency:
+                reasons.append(
+                    f"currency_mismatch: po={matched_po.currency or 'USD'} "
+                    f"doc={extraction.currency}"
                 )
             # Only the amount variance can be waived by a reviewer; vendor, status and
             # existence checks always apply.

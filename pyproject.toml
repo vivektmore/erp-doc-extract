@@ -1,6 +1,6 @@
 [project]
 name = "erp-doc-extract"
-version = "0.1.0"
+version = "1.0.0"
 description = "Swanvik Ledger Extract: OCR + LLM document extraction, validation, human review, and ERP posting for Swanvik Builders."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

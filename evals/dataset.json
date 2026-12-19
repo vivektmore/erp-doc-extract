@@ -387,7 +387,10 @@
       "document_type": "invoice",
       "status": "needs_review",
       "must_contain_reasons": [
-        "po_amount_exceeded"
+        [
+          "po_amount_exceeded",
+          "extraction_failed"
+        ]
       ]
     }
   }

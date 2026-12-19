@@ -8,7 +8,9 @@ from alembic import command
 from alembic.config import Config
 from psycopg import sql
 from sqlalchemy import Engine, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
+from tenacity import retry, retry_if_exception_type, stop_after_delay, wait_fixed
 
 from ledger_extract.config import PROJECT_DIR, Settings
 from ledger_extract.db import build_engine, build_session_factory, session_scope
@@ -21,6 +23,22 @@ from ledger_extract.models import (
     PurchaseOrderRecord,
 )
 from ledger_extract.service import LedgerExtractService
+
+
+@retry(
+    retry=retry_if_exception_type(OperationalError),
+    stop=stop_after_delay(60),
+    wait=wait_fixed(1),
+    reraise=True,
+)
+def wait_for_database(database_url: str) -> None:
+    """Wait until the database accepts connections; a sidecar starts alongside the app."""
+    engine = build_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    finally:
+        engine.dispose()
 
 
 def run_migrations(database_url: str) -> None:
@@ -107,6 +125,7 @@ def seed_initial_data(session_factory: sessionmaker[Session], settings: Settings
 
 
 def bootstrap(settings: Settings) -> None:
+    wait_for_database(settings.database_url_admin)
     run_migrations(settings.database_url_admin)
     admin_engine = build_engine(settings.database_url_admin)
     try:

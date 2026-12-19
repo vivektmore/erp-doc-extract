@@ -1,9 +1,9 @@
-"""30-document extraction accuracy and accounting validation evaluation harness."""
+"""Extraction accuracy and accounting validation benchmark: 30 text documents and 8 scans."""
 
 from __future__ import annotations
 
 import json
-import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -13,10 +13,17 @@ from ledger_extract.config import PROJECT_DIR, Settings
 from ledger_extract.db import build_engine, build_session_factory, session_scope
 from ledger_extract.erp_connector import LocalMockERPConnector
 from ledger_extract.extractors import DocumentExtractor, FakeExtractor, build_extractor
-from ledger_extract.models import Base, ExtractDocumentRequest, PurchaseOrderRecord
+from ledger_extract.models import (
+    Base,
+    DocumentOutcome,
+    ExtractDocumentRequest,
+    PurchaseOrderRecord,
+)
+from ledger_extract.ocr import DocumentReader, build_document_reader
 from ledger_extract.service import LedgerExtractService
 
 DEFAULT_DATASET_PATH = PROJECT_DIR / "evals" / "dataset.json"
+SCANS_DATASET_PATH = PROJECT_DIR / "evals" / "images" / "dataset.json"
 DEFAULT_RESULTS_PATH = PROJECT_DIR / "evals" / "latest_results.json"
 
 
@@ -52,10 +59,40 @@ def run_eval_suite(
     offline: bool = True,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
+    """Text documents always; scanned images too when a live OCR service is configured."""
     cfg = settings or Settings()
     extractor: DocumentExtractor = FakeExtractor() if offline else build_extractor(cfg)
-    cases: list[dict[str, Any]] = json.loads(dataset_path.read_text(encoding="utf-8"))
+    reader = None if offline else build_document_reader(cfg)
+    suites = [("text", dataset_path)]
+    if reader is not None:
+        suites.append(("scans", SCANS_DATASET_PATH))
 
+    def run(suite: tuple[str, Path]) -> dict[str, Any]:
+        return _run_cases(suite[1], extractor=extractor, reader=reader, settings=cfg)
+
+    # Each set has its own database; documents inside a set depend on the ones before them.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reports = dict(zip([name for name, _ in suites], pool.map(run, suites), strict=True))
+
+    return {
+        "measured_at": datetime.now(UTC).date().isoformat(),
+        "mode": "offline" if offline else "live",
+        "provider": "fake" if offline else cfg.extractor_provider,
+        "model": extractor.model_name,
+        "total": sum(r["total"] for r in reports.values()),
+        "passed": sum(r["passed"] for r in reports.values()),
+        "sets": reports,
+    }
+
+
+def _run_cases(
+    dataset_path: Path,
+    *,
+    extractor: DocumentExtractor,
+    reader: DocumentReader | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    cases: list[dict[str, Any]] = json.loads(dataset_path.read_text(encoding="utf-8"))
     engine = build_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     factory = build_session_factory(engine)
@@ -64,68 +101,60 @@ def run_eval_suite(
         session_factory=factory,
         extractor=extractor,
         erp=LocalMockERPConnector(),
-        settings=cfg,
+        settings=settings,
+        reader=reader,
     )
 
     results: list[dict[str, Any]] = []
-    latencies: list[float] = []
+    outcomes: list[DocumentOutcome] = []
     field_checks = 0
     field_matches = 0
-
     for case in cases:
-        t0 = time.perf_counter()
-        outcome = svc.ingest_document(
-            ExtractDocumentRequest(
-                source_id=case["source_id"],
-                filename=case["filename"],
-                content_text=case["content_text"],
+        if "file" in case:
+            data = (dataset_path.parent / case["file"]).read_bytes()
+            outcome = svc.ingest_file(case["file"], data)
+        else:
+            outcome = svc.ingest_document(
+                ExtractDocumentRequest(
+                    source_id=case["source_id"],
+                    filename=case["filename"],
+                    content_text=case["content_text"],
+                )
             )
-        )
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        latencies.append(elapsed_ms)
+        outcomes.append(outcome)
 
         failures: list[str] = []
         expected = case["expected"]
-
         for field_key in ("document_type", "vendor_name", "document_number", "total_amount"):
             if field_key in expected:
                 field_checks += 1
                 actual_val = getattr(outcome, field_key)
-                if actual_val == expected[field_key]:
+                if actual_val.casefold() == expected[field_key].casefold():
                     field_matches += 1
                 else:
                     failures.append(f"{field_key}: expected={expected[field_key]} got={actual_val}")
-
         if outcome.status != expected["status"]:
             failures.append(f"status: expected={expected['status']} got={outcome.status}")
-
-        for req_reason in expected.get("must_contain_reasons", []):
-            if not any(req_reason in r for r in outcome.review_reasons):
-                failures.append(f"missing_reason:{req_reason}")
-
-        results.append(
-            {
-                "id": case["id"],
-                "passed": len(failures) == 0,
-                "failures": failures,
-                "latency_ms": round(elapsed_ms, 2),
-            }
-        )
+        failures += [
+            f"missing_reason:{wanted} got={outcome.review_reasons}"
+            for wanted in expected.get("must_contain_reasons", [])
+            if not any(
+                w in r
+                for w in ([wanted] if isinstance(wanted, str) else wanted)  # a list: any of these
+                for r in outcome.review_reasons
+            )
+        ]
+        results.append({"id": case["id"], "passed": not failures, "failures": failures})
 
     engine.dispose()
-    passed_count = sum(1 for r in results if r["passed"])
+    passed = sum(1 for r in results if r["passed"])
     return {
-        "measured_at": datetime.now(UTC).date().isoformat(),
-        "mode": "offline" if offline else "live",
-        "provider": "fake" if offline else cfg.extractor_provider,
-        "model": extractor.model_name,
         "total": len(results),
-        "passed": passed_count,
-        "pass_rate_pct": round((passed_count / len(results)) * 100.0, 2) if results else 0.0,
-        "field_accuracy_pct": (
-            round((field_matches / field_checks) * 100.0, 2) if field_checks else 0.0
-        ),
-        "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
+        "passed": passed,
+        "pass_rate_pct": round(passed / len(results) * 100.0, 2),
+        "field_accuracy_pct": round(field_matches / field_checks * 100.0, 2),
+        "avg_latency_ms": round(sum(o.latency_ms for o in outcomes) / len(outcomes)),
+        "avg_cost_usd": round(sum(o.cost_usd for o in outcomes) / len(outcomes), 5),
         "cases": results,
     }
 

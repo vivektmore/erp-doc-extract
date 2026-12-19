@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Protocol
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ledger_extract.config import Settings
 from ledger_extract.errors import ProviderError
+from ledger_extract.http_retry import request_with_retry
 from ledger_extract.models import ERPEntryRecord, ExtractedDocumentRecord
 
 
@@ -63,42 +65,64 @@ class LocalMockERPConnector:
 
 
 class QuickBooksOnlineConnector:
-    """QuickBooks Online Bill API connector (sandbox or production)."""
+    """Posts invoices and claims as bills through the QuickBooks Online Accounting API."""
 
-    def __init__(self, settings: Settings) -> None:
-        if not settings.qbo_realm_id or not settings.qbo_access_token.get_secret_value():
-            raise ProviderError("QBO_REALM_ID and QBO_ACCESS_TOKEN are required")
-        self._settings = settings
+    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
+        self._base = f"{settings.qbo_base_url.rstrip('/')}/v3/company/{settings.qbo_realm_id}"
+        self._account_id = settings.qbo_expense_account_id
+        self._headers = {
+            "Authorization": f"Bearer {settings.qbo_access_token.get_secret_value()}",
+            "Accept": "application/json",
+        }
+        self._client = client or httpx.Client(timeout=20.0)
+
+    def _vendor_id(self, vendor_name: str) -> str:
+        escaped = vendor_name.replace("\\", "\\\\").replace("'", "\\'")
+        found = request_with_retry(
+            self._client,
+            "GET",
+            f"{self._base}/query",
+            headers=self._headers,
+            params={"query": f"select Id from Vendor where DisplayName = '{escaped}'"},  # noqa: S608
+        ).json()
+        vendors = found["QueryResponse"].get("Vendor") or []
+        if not vendors:
+            raise ProviderError("The vendor does not exist in QuickBooks")
+        return str(vendors[0]["Id"])
 
     def post_document(self, session: Session, doc: ExtractedDocumentRecord) -> str:
-        url = (
-            f"{self._settings.qbo_base_url.rstrip('/')}/v3/company/"
-            f"{self._settings.qbo_realm_id}/bill"
-        )
-        qbo_payload = {
-            "DocNumber": doc.document_number,
-            "TotalAmt": float(doc.total_amount),
-            "PrivateNote": f"Swanvik Ledger Extract doc #{doc.id} ({doc.vendor_name})",
-            "Line": [
-                {
-                    "Amount": float(doc.total_amount),
-                    "DetailType": "AccountBasedExpenseLineDetail",
-                    "Description": f"{doc.vendor_name} {doc.document_number}",
-                }
-            ],
-        }
-        headers = {
-            "Authorization": f"Bearer {self._settings.qbo_access_token.get_secret_value()}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-        }
+        if doc.document_type == "purchase_order":
+            raise ProviderError("Purchase orders are not posted to QuickBooks")
         try:
-            with httpx.Client(timeout=20.0) as client:
-                resp = client.post(url, json=qbo_payload, headers=headers)
-                resp.raise_for_status()
-                bill_id = str(resp.json()["Bill"]["Id"])
-            return f"QBO-BILL-{bill_id}"
-        except Exception as exc:
+            bill = {
+                "VendorRef": {"value": self._vendor_id(doc.vendor_name)},
+                "DocNumber": doc.document_number,
+                "TxnDate": doc.issue_date,
+                "Line": [
+                    {
+                        "Amount": float(doc.total_amount),
+                        "DetailType": "AccountBasedExpenseLineDetail",
+                        "Description": f"{doc.vendor_name} {doc.document_number}",
+                        "AccountBasedExpenseLineDetail": {
+                            "AccountRef": {"value": self._account_id}
+                        },
+                    }
+                ],
+            }
+            # QuickBooks returns the first bill again when a request id is repeated.
+            key = hashlib.sha256(
+                f"{doc.vendor_name.lower()}|{doc.document_number}".encode()
+            ).hexdigest()[:40]
+            resp = request_with_retry(
+                self._client,
+                "POST",
+                f"{self._base}/bill",
+                headers=self._headers,
+                params={"requestid": key},
+                json=bill,
+            )
+            return f"QBO-BILL-{resp.json()['Bill']['Id']}"
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             raise ProviderError(f"QuickBooks Online post failed: {exc}") from exc
 
 

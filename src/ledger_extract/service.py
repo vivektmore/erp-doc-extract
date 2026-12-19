@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -12,13 +15,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ledger_extract.config import Settings
-from ledger_extract.db import session_scope
+from ledger_extract.db import acquire_ledger_lock, session_scope
 from ledger_extract.erp_connector import ERPConnector
-from ledger_extract.errors import NotFoundError, ValidationError
+from ledger_extract.errors import NotFoundError, ProviderError, ValidationError
 from ledger_extract.extractors import DocumentExtractor
 from ledger_extract.log_setup import JsonStderrFormatter as JsonStderrFormatter
 from ledger_extract.log_setup import configure_logging as configure_logging
 from ledger_extract.models import (
+    DocumentDetail,
     DocumentOutcome,
     ERPEntryRecord,
     ExtractDocumentRequest,
@@ -29,9 +33,21 @@ from ledger_extract.models import (
     RejectDocumentRequest,
     ReviewApprovalRequest,
 )
+from ledger_extract.ocr import DocumentReader, ScannedText, is_supported_file
 from ledger_extract.validator import validate_extraction
 
 logger = logging.getLogger("ledger_extract")
+
+LIST_LIMIT = 200
+EMPTY_EXTRACTION = ExtractionResult(
+    document_type="invoice",
+    vendor_name="",
+    document_number="",
+    issue_date="",
+    subtotal_amount=Decimal("0.00"),
+    tax_amount=Decimal("0.00"),
+    total_amount=Decimal("0.00"),
+)
 
 
 def _po_billed_to_date(session: Session, po_number: str | None, exclude_id: int | None) -> Decimal:
@@ -68,6 +84,9 @@ def _to_outcome(doc: ExtractedDocumentRecord) -> DocumentOutcome:
         review_reasons=json.loads(doc.review_reasons_json),
         reviewer_email=doc.reviewer_email,
         erp_entry_id=doc.erp_entry_id,
+        model_name=doc.model_name,
+        latency_ms=doc.latency_ms,
+        cost_usd=float(doc.cost_usd),
     )
 
 
@@ -79,53 +98,76 @@ class LedgerExtractService:
         extractor: DocumentExtractor,
         erp: ERPConnector,
         settings: Settings,
+        reader: DocumentReader | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._extractor = extractor
         self._erp = erp
         self._settings = settings
+        self._reader = reader
 
     def ingest_document(self, req: ExtractDocumentRequest) -> DocumentOutcome:
+        return self._ingest(req.source_id, req.filename, lambda: ScannedText(req.content_text))
+
+    def ingest_file(self, filename: str, data: bytes) -> DocumentOutcome:
+        """Read a scan or PDF, then process it. The same file twice is the same document."""
+        reader = self._reader
+        if reader is None:
+            raise ValidationError("Reading files needs Azure Document Intelligence settings")
+        if not is_supported_file(data):
+            raise ValidationError("Only PDF, PNG and JPEG files are supported")
+        source_id = f"file-{hashlib.sha256(data).hexdigest()}"
+        return self._ingest(source_id, filename, lambda: reader.read(data))
+
+    def _find_by_source(self, source_id: str) -> DocumentOutcome | None:
         with session_scope(self._session_factory) as session:
-            existing = session.scalar(
+            doc = session.scalar(
                 select(ExtractedDocumentRecord).where(
-                    ExtractedDocumentRecord.source_id == req.source_id
+                    ExtractedDocumentRecord.source_id == source_id
                 )
             )
-            if existing is not None:
-                return _to_outcome(existing)
+            return _to_outcome(doc) if doc else None
 
-            extracted = self._extractor.extract(req.filename, req.content_text)
-            matched_po = (
-                session.get(PurchaseOrderRecord, extracted.po_number)
-                if extracted.po_number
-                else None
-            )
-            duplicate = (
-                session.scalar(
-                    select(ExtractedDocumentRecord.id).where(
-                        func.lower(ExtractedDocumentRecord.vendor_name)
-                        == extracted.vendor_name.lower(),
-                        ExtractedDocumentRecord.document_number == extracted.document_number,
-                        ExtractedDocumentRecord.status != "rejected",
-                    )
+    def _ingest(
+        self, source_id: str, filename: str, read: Callable[[], ScannedText]
+    ) -> DocumentOutcome:
+        if existing := self._find_by_source(source_id):
+            return existing
+
+        # The slow calls run outside any database transaction.
+        started = time.perf_counter()
+        scanned = ScannedText("")
+        failed = False
+        try:
+            scanned = read()
+            extracted = self._extractor.extract(filename, scanned.text, scanned.words)
+        except ProviderError as exc:
+            # Nothing is dropped: a person gets the document and types the fields in.
+            logger.warning("extraction failed, sending to review: %s", exc)
+            failed = True
+            extracted = EMPTY_EXTRACTION
+        latency_ms = round((time.perf_counter() - started) * 1000)
+        cost = extracted.cost_usd + scanned.pages * self._settings.ocr_cost_per_1000_pages / 1000
+
+        with session_scope(self._session_factory) as session:
+            acquire_ledger_lock(session)
+            duplicate_request = session.scalar(
+                select(ExtractedDocumentRecord).where(
+                    ExtractedDocumentRecord.source_id == source_id
                 )
-                is not None
             )
-            report = validate_extraction(
-                extracted,
-                confidence_threshold=self._settings.confidence_threshold,
-                matched_po=matched_po,
-                is_duplicate=duplicate,
-                po_billed_to_date=_po_billed_to_date(session, extracted.po_number, None),
-            )
+            if duplicate_request is not None:
+                return _to_outcome(duplicate_request)
 
+            reasons = (
+                ["extraction_failed"] if failed else self._validate(session, extracted, scanned)
+            )
             now = datetime.now(UTC)
             doc = ExtractedDocumentRecord(
-                source_id=req.source_id,
-                filename=req.filename,
+                source_id=source_id,
+                filename=filename,
                 document_type=extracted.document_type,
-                status="posted" if report.passed else "needs_review",
+                status="needs_review" if reasons else "posted",
                 vendor_name=extracted.vendor_name,
                 document_number=extracted.document_number,
                 po_number=extracted.po_number,
@@ -139,26 +181,67 @@ class LedgerExtractService:
                     [i.model_dump(mode="json") for i in extracted.line_items]
                 ),
                 confidences_json=json.dumps(extracted.field_confidences),
-                review_reasons_json=json.dumps(report.reasons),
+                review_reasons_json=json.dumps(reasons),
                 reviewer_email=None,
                 erp_entry_id=None,
-                raw_text=req.content_text,
+                raw_text=scanned.text,
+                model_name=self._extractor.model_name,
+                latency_ms=latency_ms,
+                cost_usd=Decimal(str(round(cost, 6))),
                 created_at=now,
                 updated_at=now,
             )
             session.add(doc)
             session.flush()
 
-            if report.passed:
+            if reasons:
+                logger.info(
+                    "flagged doc_id=%s reasons=%s", doc.id, [r.split(":")[0] for r in reasons]
+                )
+                return _to_outcome(doc)
+            try:
                 doc.erp_entry_id = self._erp.post_document(session, doc)
                 logger.info("auto-posted doc_id=%s erp_id=%s", doc.id, doc.erp_entry_id)
-            else:
-                logger.info("flagged doc_id=%s reasons=%s", doc.id, report.reasons)
-
+            except ProviderError as exc:
+                logger.warning("ERP post failed for doc_id=%s: %s", doc.id, exc)
+                doc.status = "needs_review"
+                doc.review_reasons_json = json.dumps(["erp_post_failed"])
             return _to_outcome(doc)
+
+    def _validate(
+        self, session: Session, extracted: ExtractionResult, scanned: ScannedText
+    ) -> list[str]:
+        matched_po = (
+            session.get(PurchaseOrderRecord, extracted.po_number) if extracted.po_number else None
+        )
+        unreported_po = None
+        if extracted.po_number is None and extracted.document_type != "purchase_order":
+            known = session.scalars(select(PurchaseOrderRecord.po_number)).all()
+            unreported_po = next((po for po in known if po in scanned.text), None)
+        duplicate = bool(extracted.document_number) and (
+            session.scalar(
+                select(ExtractedDocumentRecord.id).where(
+                    func.lower(ExtractedDocumentRecord.vendor_name)
+                    == extracted.vendor_name.lower(),
+                    ExtractedDocumentRecord.document_number == extracted.document_number,
+                    ExtractedDocumentRecord.status != "rejected",
+                )
+            )
+            is not None
+        )
+        return validate_extraction(
+            extracted,
+            confidence_threshold=self._settings.confidence_threshold,
+            matched_po=matched_po,
+            is_duplicate=duplicate,
+            po_billed_to_date=_po_billed_to_date(session, extracted.po_number, None),
+            no_po_review_limit=self._settings.no_po_review_limit,
+            unreported_po=unreported_po,
+        ).reasons
 
     def submit_review(self, document_id: int, req: ReviewApprovalRequest) -> DocumentOutcome:
         with session_scope(self._session_factory) as session:
+            acquire_ledger_lock(session)
             doc = session.get(ExtractedDocumentRecord, document_id)
             if doc is None:
                 raise NotFoundError(f"Document {document_id} not found")
@@ -172,7 +255,9 @@ class LedgerExtractService:
             if req.document_number is not None:
                 doc.document_number = req.document_number
             if req.po_number is not None:
-                doc.po_number = req.po_number
+                doc.po_number = req.po_number or None
+            if req.issue_date is not None:
+                doc.issue_date = req.issue_date
             if req.subtotal_amount is not None:
                 doc.subtotal_amount = req.subtotal_amount
             if req.tax_amount is not None:
@@ -242,17 +327,26 @@ class LedgerExtractService:
             doc.updated_at = datetime.now(UTC)
             return _to_outcome(doc)
 
+    def get_document(self, document_id: int) -> DocumentDetail:
+        with session_scope(self._session_factory) as session:
+            doc = session.get(ExtractedDocumentRecord, document_id)
+            if doc is None:
+                raise NotFoundError(f"Document {document_id} not found")
+            return DocumentDetail(**_to_outcome(doc).model_dump(), source_text=doc.raw_text)
+
     def list_documents(self) -> list[DocumentOutcome]:
         with session_scope(self._session_factory) as session:
             rows = session.scalars(
-                select(ExtractedDocumentRecord).order_by(ExtractedDocumentRecord.id.desc())
+                select(ExtractedDocumentRecord)
+                .order_by(ExtractedDocumentRecord.id.desc())
+                .limit(LIST_LIMIT)
             ).all()
             return [_to_outcome(r) for r in rows]
 
     def list_erp_entries(self) -> list[dict[str, Any]]:
         with session_scope(self._session_factory) as session:
             rows = session.scalars(
-                select(ERPEntryRecord).order_by(ERPEntryRecord.posted_at.desc())
+                select(ERPEntryRecord).order_by(ERPEntryRecord.posted_at.desc()).limit(LIST_LIMIT)
             ).all()
             return [
                 {
@@ -279,6 +373,7 @@ class LedgerExtractService:
                     "vendor_name": r.vendor_name,
                     "project_code": r.project_code,
                     "authorized_amount": f"{r.authorized_amount:.2f}",
+                    "billed_to_date": f"{_po_billed_to_date(session, r.po_number, None):.2f}",
                     "currency": r.currency,
                     "status": r.status,
                 }

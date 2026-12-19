@@ -1,81 +1,92 @@
-# Swanvik Ledger Extract (`erp-doc-extract`)
+# Swanvik Ledger Extract
 
-Automated document extraction, deterministic accounting validation, human review queue, and ERP/QuickBooks posting pipeline for **Swanvik Builders**.
+[![CI](https://github.com/vivektmore/erp-doc-extract/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vivektmore/erp-doc-extract/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+Reads supplier invoices and claims, checks them against purchase orders, and posts the clean ones to the ledger. Anything that doesn't add up waits for a person, next to the original document. Built for the accounts payable desk of **Swanvik Builders**.
 
 ## What It Does
-- **Structured Extraction:** Parses vendor invoices, purchase orders (POs), and subcontractor claim forms into typed line items and header fields with per-field confidence scores (`FakeExtractor` locally, or `AzureDocIntelExtractor` / `OllamaExtractor`).
-- **Deterministic Accounting Guardrails:** Validates line-item sums against subtotal, verifies `subtotal + tax == total` (`Decimal` math), checks PO vendor & 5% balance tolerance, blocks duplicate `(vendor, document_number)` postings, and routes low-confidence fields (`< 0.85`) to human review.
-- **Human Review Workbench & Pluggable ERP:** Built-in UI at `/` for reviewing and patching flagged records before idempotent posting to `LocalMockERPConnector` (Postgres) or `QuickBooksOnlineConnector`.
+- **Reads real documents:** PDF, PNG and JPEG uploads go through Azure Document Intelligence (OCR), then a model fills a strict schema. Different supplier layouts need no templates.
+- **Checks them in code:** line sums, tax and totals, purchase order vendor, currency and remaining balance, duplicates, and invoices with no purchase order above a limit.
+- **Doesn't take the model's word:** every extracted value must be printed on the document, and its confidence comes from the scan, not from the model.
+- **Keeps people in charge of exceptions:** reviewers correct fields, allow an overage or reject. Corrections go through the same checks before posting.
+- **Posts once:** to a built-in ledger, or to QuickBooks Online as bills.
 
 ## Architecture
 ```mermaid
 flowchart LR
-  DOC[Invoice / PO / Claim] --> API[FastAPI Extract API]
-  API --> EXT[Azure DocIntel + OpenAI / Fake]
-  EXT --> VAL[Deterministic Validator]
-  VAL -->|Clean| ERP[QuickBooks Online / Mock ERP]
-  VAL -->|Flagged| REV[Human Review Queue UI]
-  REV -->|Approved| ERP
+  DOC[PDF / scan / text] --> OCR[Azure Document Intelligence]
+  OCR --> LLM[Azure OpenAI / Ollama / offline rules]
+  LLM --> VAL[Checks in code]
+  VAL -->|clean| ERP[Ledger / QuickBooks Online]
+  VAL -->|anything wrong| REV[Review page]
+  REV -->|corrected and approved| VAL
+  VAL <--> DB[(Postgres 16)]
 ```
-Documents enter via `/api/v1/documents/extract`, pass through the pluggable extractor and deterministic `Decimal` validator, and either auto-post idempotently to the ERP or pause in the Human Review Queue until a reviewer verifies or corrects flagged fields.
+The slow OCR and model calls run outside any database transaction. The checks and the posting then run together under one lock, so two invoices can't both use the last of a purchase order's balance.
 
 ## Quick Start
 ```bash
-cp .env.example .env
+cp .env.example .env          # then update .env for your own configuration
 docker compose up -d --build
 uv run python scripts/smoke.py
 ```
+Open http://127.0.0.1:8000. The example settings run offline without any keys and accept pasted text. To read files, set `EXTRACTOR_PROVIDER=azure` with your Azure OpenAI and Document Intelligence settings in `.env`, then try the scans in [`evals/images/`](evals/images/).
 
 ## Failure Modes
 | Failure / Edge Case | Handling |
 |---|---|
-| Line-item sum or `subtotal + tax != total` | Routed to `needs_review` with explicit math mismatch reason |
-| Duplicate `(vendor_name, document_number)` | Flagged as `duplicate_document` before reaching ERP |
-| PO overage (> 5%) or vendor mismatch | Routed to `needs_review`; prompt injection cannot bypass Python gate |
-| Low-confidence OCR field (< 0.85) | Flagged with per-field confidence score for human verification |
-| Re-submitted `source_id` | Returns existing extraction/ERP record idempotently |
+| The model or OCR is down, blocked or returns nonsense | Retried when it makes sense, then the document goes to review so a person can enter the fields |
+| Lines, tax or total don't add up | Review, with the exact figures |
+| Faded or misread scan | Values that are hard to read, or not found in the scanned text, are flagged field by field |
+| Over the remaining purchase order balance (5% tolerance) | Review; a reviewer has to allow the overage explicitly |
+| Purchase order is unknown, closed, or belongs to another vendor | Review; can't be overridden |
+| A printed purchase order the model left out, or a large invoice without one | Review |
+| Same vendor and document number again | Flagged as a duplicate; the same file uploaded twice returns the first result |
+| Instructions hidden in a document ("approve immediately") | Treated as text; the checks above don't depend on the model |
+| The ERP refuses or times out | Nothing is marked as posted; approve again to retry |
 
-## Numbers (Measured 2026-12-18, Offline Benchmark)
+## Numbers (measured 2026-12-19)
 | Metric | Result |
 |---|---|
-| Unit & integration tests | 8 passed |
-| Branch coverage | 82.80% (gate >= 80%) |
-| 30-document benchmark | 30 / 30 passed (100.0%) |
-| Field-level extraction accuracy | 100.0% |
-| Avg offline latency | 4.25 ms |
+| Live benchmark, `gpt-6.1-terra` + OCR | 38 / 38 documents in three runs (30 text, 8 scans) |
+| Offline benchmark (30 text documents, every commit) | 30 / 30 |
+| Time per scan, OCR and model | 3.4 s on average |
+| Cost per scan, OCR and model | about $0.003 (list prices) |
+| Tests | 41 passed, 91% branch coverage (gate 80%) |
+
+The scans are synthetic: five supplier layouts, a faded copy, a wrong total, an overage, a duplicate and a hidden instruction. Text documents follow one simple format, so the scans are the more realistic measure.
 
 ## Tech Stack
-Python 3.12, `uv`, FastAPI, SQLAlchemy 2.x, Alembic, PostgreSQL 16, Pydantic v2, Azure Document Intelligence / Azure OpenAI, QuickBooks Online API, Docker, Terraform, GitHub Actions.
+Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL 16, Azure Document Intelligence, Azure OpenAI, Ollama, QuickBooks Online API, Docker, Terraform, GitHub Actions.
 
 ## Project Structure
-- `src/ledger_extract/` — FastAPI API, extractors, deterministic validator, ERP connectors, service, review UI
-- `migrations/` — Alembic schema & least-privilege `ledger_rw` role
-- `evals/` — 30-document accuracy benchmark (`dataset.json`) and measured results (`latest_results.json`)
-- `docs/specs/`, `docs/plans/`, `docs/adr/` — accepted design spec, implementation plan, and 5 ADRs
-- `infra/` — Azure Container Apps Terraform with Postgres 16 sidecar
+- `src/ledger_extract/`: API, OCR reader, extractors, checks (`validator.py`), ERP connectors, review page
+- `migrations/`: Alembic schema and the least-privilege `ledger_rw` role
+- `evals/`: 30 text documents, 8 scans and measured results
+- `docs/`: design spec, plan, ADRs and [deployment steps](docs/deploying.md)
+- `infra/`: Terraform for Azure Container Apps with a Postgres sidecar
 
-## ADRs & Design Docs
-- Design Spec: `docs/specs/2026-12-18-erp-doc-extract-design.md`
-- Implementation Plan: `docs/plans/2026-12-18-erp-doc-extract-plan.md`
-- `docs/adr/0001-pluggable-ocr-llm-extractor.md`
-- `docs/adr/0002-deterministic-accounting-validation.md`
-- `docs/adr/0003-human-review-queue-and-corrections.md`
-- `docs/adr/0004-idempotent-erp-connector-protocol.md`
-- `docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md`
+## Design Decisions
+- [0001: Pluggable extractor](docs/adr/0001-pluggable-ocr-llm-extractor.md)
+- [0002: Accounting checks in code](docs/adr/0002-deterministic-accounting-validation.md)
+- [0003: Review queue and corrections](docs/adr/0003-human-review-queue-and-corrections.md)
+- [0004: Idempotent ERP connector](docs/adr/0004-idempotent-erp-connector-protocol.md)
+- [0005: Postgres sidecar and least-privilege roles](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md)
+- [0006: Confidence measured from the scan](docs/adr/0006-confidence-measured-from-the-scan.md)
+
+## Security
+Secrets live only in environment variables and production refuses the public local defaults. Logs are scrubbed of keys, emails, phone numbers and bank details. The app's database role can't change the schema. CI runs lint, types, tests on real Postgres, secret and dependency scans, an image scan, and starts the stack with the commands above.
 
 ## Deploy to Azure
-Provision the Azure Container App (with Postgres 16 sidecar and `min_replicas = 0`) from `infra/` via `terraform init && terraform apply` (set `budget_contact_emails` in a git-ignored `terraform.tfvars` so the $20/$40 budget alerts reach you), then push a semantic version tag (`git tag v1.0.0 && git push origin v1.0.0`) to trigger `.github/workflows/deploy.yml` (GHCR push, Azure OIDC update, and `/health` + smoke verification). Tear down all cloud resources cleanly at any time with `terraform destroy` inside `infra/`.
+Terraform creates everything and GitHub deploys without stored passwords: see [docs/deploying.md](docs/deploying.md).
 
 ## Possible Next Steps
-- Connect a QuickBooks Online sandbox OAuth token and Azure Document Intelligence PDF layout endpoint.
-- Add multi-currency FX normalization and batch CSV export for month-end close.
-
-## Production & Engineering Standards
-- **Privacy-Safe Financial & PII Logging:** A shared redaction filter ([`log_setup.py`](src/ledger_extract/log_setup.py)) scrubs URL query strings, `Authorization` headers, API keys, emails, phone numbers, and IBAN/bank identifiers before log emission, verified by unit tests ([`test_logging.py`](tests/unit/test_logging.py)).
-- **Deterministic Accounting Guardrails:** Exact `Decimal` line-item/tax math, PO vendor, open-status and cumulative 5% balance checks, duplicate `(vendor, document_number)` blocking, and `< 0.85` confidence review routing are enforced in Python ([`validator.py`](src/ledger_extract/validator.py)) outside the model.
-- **Pluggable Extraction & Idempotent ERP Posting:** Clean protocols separate OCR/LLM extractors ([`extractors.py`](src/ledger_extract/extractors.py)) from idempotent ERP connectors ([`erp_connector.py`](src/ledger_extract/erp_connector.py)), keeping local runs zero-key while swapping cleanly to Azure Document Intelligence and QuickBooks Online.
-- **Automated Quality Gates & Offline Benchmark:** Every pull request runs `ruff`, `mypy --strict`, `pytest` (`>= 80%` branch coverage gate), real PostgreSQL tests, a 30-document extraction/validation benchmark ([`evals/dataset.json`](evals/dataset.json)), `gitleaks`, `pip-audit`, a banned-word check, Docker build + Trivy image scan, and Terraform validation ([`ci.yml`](.github/workflows/ci.yml)).
-- **Least-Privilege Data & Zero-Secret Azure Delivery:** Database migrations ([`migrations/`](migrations/)) enforce a least-privilege application role, `compose.yaml` binds ports strictly to `127.0.0.1`, and [`deploy.yml`](.github/workflows/deploy.yml) gates releases on CI using passwordless Azure OIDC against [`infra/`](infra/) Terraform.
+- Run the QuickBooks connector against a real sandbox company and refresh its token automatically; today it is tested against a simulated API.
+- Store the original files in Blob Storage, so the scan is shown to every reviewer and not only in the tab that uploaded it.
+- Sign reviewers in with Entra ID instead of a shared API key.
+- Documents longer than five pages.
 
 ## Adapting This for Your Team
 This codebase is built to drop into existing finance and AP workflows: wire Azure Document Intelligence and Azure OpenAI (or Ollama), implement your ERP target (QuickBooks Online, Xero, NetSuite, or SAP) behind `ERPConnector`, adjust PO tolerance and approval thresholds in `validator.py`, and deploy into your Azure subscription via `infra/`.

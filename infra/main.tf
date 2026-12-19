@@ -1,16 +1,30 @@
 terraform {
-  required_version = ">= 1.7.0"
+  required_version = ">= 1.6"
+
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "~> 5.16"
     }
+    azuread = {
+      source  = "hashicorp/azuread"
+      version = "~> 3.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.0"
+    }
   }
 }
 
 provider "azurerm" {
+  subscription_id = var.subscription_id
   features {}
 }
+
+provider "azuread" {}
+
+data "azuread_client_config" "current" {}
 
 locals {
   common_tags = {
@@ -21,16 +35,28 @@ locals {
 }
 
 resource "azurerm_resource_group" "main" {
-  name     = var.resource_group_name
+  name     = "rg-erp-doc-extract"
   location = var.location
-  tags     = local.common_tags
+  tags     = merge(local.common_tags, var.tags)
+}
+
+resource "azurerm_log_analytics_workspace" "main" {
+  name                = "log-erp-doc-extract"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  daily_quota_gb      = 0.5
+  tags                = merge(local.common_tags, var.tags)
 }
 
 resource "azurerm_container_app_environment" "main" {
-  name                = "cae-swanvik-ledger-extract"
-  location            = azurerm_resource_group.main.location
-  resource_group_name = azurerm_resource_group.main.name
-  tags                = local.common_tags
+  name                       = "cae-erp-doc-extract"
+  location                   = azurerm_resource_group.main.location
+  resource_group_name        = azurerm_resource_group.main.name
+  logs_destination           = "log-analytics"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+  tags                       = merge(local.common_tags, var.tags)
 
   workload_profile {
     name                  = "Consumption"
@@ -38,37 +64,64 @@ resource "azurerm_container_app_environment" "main" {
   }
 }
 
+resource "random_password" "db_admin" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "db_app" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "api_key" {
+  length  = 32
+  special = false
+}
+
+# Postgres runs as a sidecar on EmptyDir so idle cost stays near zero.
+# On cold start the app container migrates and seeds the database before serving traffic.
 resource "azurerm_container_app" "app" {
-  name                         = "ca-swanvik-ledger-extract"
+  name                         = "ca-erp-doc-extract"
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
-  tags                         = local.common_tags
+  tags                         = merge(local.common_tags, var.tags)
 
   secret {
     name  = "api-key"
-    value = var.api_key
+    value = random_password.api_key.result
   }
 
   secret {
     name  = "pg-admin-pw"
-    value = var.postgres_admin_password
+    value = random_password.db_admin.result
   }
 
   secret {
     name  = "pg-app-pw"
-    value = var.postgres_app_password
+    value = random_password.db_app.result
   }
 
   secret {
     name  = "database-url-admin"
-    value = "postgresql+psycopg://ledger:${var.postgres_admin_password}@127.0.0.1:5432/ledger"
+    value = "postgresql+psycopg://ledger:${random_password.db_admin.result}@127.0.0.1:5432/ledger"
   }
 
   secret {
     name  = "database-url-app"
-    value = "postgresql+psycopg://ledger_app:${var.postgres_app_password}@127.0.0.1:5432/ledger"
+    value = "postgresql+psycopg://ledger_app:${random_password.db_app.result}@127.0.0.1:5432/ledger"
+  }
+
+  secret {
+    name  = "azure-openai-api-key"
+    value = var.azure_openai_api_key != "" ? var.azure_openai_api_key : "unset"
+  }
+
+  secret {
+    name  = "azure-docintel-api-key"
+    value = var.azure_docintel_api_key != "" ? var.azure_docintel_api_key : "unset"
   }
 
   template {
@@ -111,7 +164,7 @@ resource "azurerm_container_app" "app" {
 
     container {
       name   = "app"
-      image  = var.container_image
+      image  = var.image
       cpu    = 0.5
       memory = "1Gi"
 
@@ -121,7 +174,39 @@ resource "azurerm_container_app" "app" {
       }
       env {
         name  = "EXTRACTOR_PROVIDER"
-        value = "fake"
+        value = var.extractor_provider
+      }
+      env {
+        name  = "AZURE_DOCINTEL_ENDPOINT"
+        value = var.azure_docintel_endpoint
+      }
+      env {
+        name        = "AZURE_DOCINTEL_API_KEY"
+        secret_name = "azure-docintel-api-key"
+      }
+      env {
+        name  = "AZURE_OPENAI_ENDPOINT"
+        value = var.azure_openai_endpoint
+      }
+      env {
+        name        = "AZURE_OPENAI_API_KEY"
+        secret_name = "azure-openai-api-key"
+      }
+      env {
+        name  = "AZURE_OPENAI_DEPLOYMENT"
+        value = var.azure_openai_deployment
+      }
+      env {
+        name  = "AZURE_OPENAI_REASONING_EFFORT"
+        value = var.azure_openai_reasoning_effort
+      }
+      env {
+        name  = "INPUT_COST_PER_MILLION"
+        value = var.input_cost_per_million
+      }
+      env {
+        name  = "OUTPUT_COST_PER_MILLION"
+        value = var.output_cost_per_million
       }
       env {
         name  = "ERP_BACKEND"
@@ -167,6 +252,30 @@ resource "azurerm_container_app" "app" {
   lifecycle {
     ignore_changes = [template[0].container[1].image]
   }
+}
+
+resource "azuread_application" "deploy" {
+  display_name = "sp-erp-doc-extract-deploy"
+  owners       = [data.azuread_client_config.current.object_id]
+}
+
+resource "azuread_service_principal" "deploy" {
+  client_id = azuread_application.deploy.client_id
+  owners    = [data.azuread_client_config.current.object_id]
+}
+
+resource "azuread_application_federated_identity_credential" "github_production" {
+  application_id = azuread_application.deploy.id
+  display_name   = "github-production"
+  audiences      = ["api://AzureADTokenExchange"]
+  issuer         = "https://token.actions.githubusercontent.com"
+  subject        = "repo:${var.github_repo}:environment:production"
+}
+
+resource "azurerm_role_assignment" "deploy_contributor" {
+  scope                = azurerm_resource_group.main.id
+  role_definition_name = "Contributor"
+  principal_id         = azuread_service_principal.deploy.object_id
 }
 
 # Budget alerts on this project's resource group, set before the first deploy.

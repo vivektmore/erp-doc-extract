@@ -1,17 +1,22 @@
-"""Pluggable OCR + LLM document extractors (Fake, Azure DocIntel + OpenAI, Ollama)."""
+"""Pluggable document extractors (offline rules, Azure OpenAI, Ollama)."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
-from ledger_extract.config import Settings
+from ledger_extract.config import PACKAGE_DIR, Settings
 from ledger_extract.errors import ProviderError
+from ledger_extract.http_retry import request_with_retry
 from ledger_extract.models import DocumentType, ExtractionResult, LineItem
+from ledger_extract.ocr import OcrWord
+
+PROMPT_PATH = PACKAGE_DIR / "prompts" / "extract.md"
 
 _FIELD_RE = re.compile(r"^([A-Za-z0-9 _/-]+):\s*(.+)$", re.MULTILINE)
 _LINE_ITEM_RE = re.compile(
@@ -36,7 +41,9 @@ def _to_decimal(raw: str | None, default: Decimal = Decimal("0.00")) -> Decimal:
 class DocumentExtractor(Protocol):
     model_name: str
 
-    def extract(self, filename: str, content_text: str) -> ExtractionResult: ...
+    def extract(
+        self, filename: str, content_text: str, words: Sequence[OcrWord] = ()
+    ) -> ExtractionResult: ...
 
 
 class FakeExtractor:
@@ -44,7 +51,9 @@ class FakeExtractor:
 
     model_name = "fake-docintel-v1"
 
-    def extract(self, filename: str, content_text: str) -> ExtractionResult:
+    def extract(
+        self, filename: str, content_text: str, words: Sequence[OcrWord] = ()
+    ) -> ExtractionResult:
         fields: dict[str, str] = {}
         for match in _FIELD_RE.finditer(content_text):
             key = match.group(1).strip().lower()
@@ -72,7 +81,7 @@ class FakeExtractor:
         if doc_type == "purchase_order":
             po_num = None
 
-        issue_date = fields.get("issue date") or fields.get("date") or "2026-12-15"
+        issue_date = fields.get("issue date") or fields.get("date") or ""
         due_date = fields.get("due date") or None
         currency = fields.get("currency", "USD").upper()[:8]
 
@@ -124,83 +133,196 @@ class FakeExtractor:
         )
 
 
-class AzureDocIntelExtractor:
-    """Azure OpenAI JSON extractor (pair with Azure Document Intelligence OCR upstream)."""
+_MONEY = {"type": "string"}
+_NULLABLE = {"type": ["string", "null"]}
 
-    def __init__(self, settings: Settings) -> None:
-        if (
-            not settings.azure_openai_endpoint
-            or not settings.azure_openai_api_key.get_secret_value()
-        ):
-            raise ProviderError("AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY are required")
+
+def _strict_object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+EXTRACTION_SCHEMA = _strict_object(
+    {
+        "document_type": {"type": "string", "enum": ["invoice", "purchase_order", "claim"]},
+        "vendor_name": {"type": "string"},
+        "document_number": {"type": "string"},
+        "po_number": _NULLABLE,
+        "issue_date": _NULLABLE,
+        "due_date": _NULLABLE,
+        "currency": {"type": "string"},
+        "subtotal_amount": _MONEY,
+        "tax_amount": _MONEY,
+        "total_amount": _MONEY,
+        "line_items": {
+            "type": "array",
+            "items": _strict_object(
+                {
+                    "description": {"type": "string"},
+                    "quantity": _MONEY,
+                    "unit_price": _MONEY,
+                    "amount": _MONEY,
+                }
+            ),
+        },
+        "unclear_fields": {"type": "array", "items": {"type": "string"}},
+    }
+)
+
+_AMOUNT_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_UNCLEAR_CONFIDENCE = 0.5
+
+
+def _amounts_in(text: str) -> set[Decimal]:
+    return {Decimal(m.replace(",", "")) for m in _AMOUNT_RE.findall(text)}
+
+
+def _plain_number(raw: str) -> str:
+    """Drop currency signs and thousands separators; an unreadable number becomes 0."""
+    return re.sub(r"[^0-9.-]", "", raw) or "0"
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def field_confidence(value: str | Decimal, content_text: str, words: Sequence[OcrWord]) -> float:
+    """Confidence measured from the document: 0 when the value isn't printed there, otherwise the
+    OCR confidence of its least certain word (1 for typed text). The model isn't asked for it."""
+    if isinstance(value, Decimal):
+        if value == 0:
+            return 1.0  # "no tax printed" has no word to look for; the totals check covers it
+        if value not in _amounts_in(content_text):
+            return 0.0
+        scores = [w.confidence for w in words if value in _amounts_in(w.text)]
+        return max(scores, default=1.0)
+
+    wanted = _tokens(value)
+    if not wanted or " ".join(wanted) not in " ".join(_tokens(content_text)):
+        return 0.0
+    best: dict[str, float] = {}
+    for word in words:
+        for token in _tokens(word.text):
+            best[token] = max(best.get(token, 0.0), word.confidence)
+    return min((best.get(token, 1.0) for token in wanted), default=1.0)
+
+
+def parse_model_fields(
+    raw: str, content_text: str, words: Sequence[OcrWord] = ()
+) -> ExtractionResult:
+    """Validate the model's JSON and attach confidences measured from the document."""
+    data = json.loads(raw)
+    unclear = set(data.pop("unclear_fields", []))
+    data["po_number"] = data.get("po_number") or None
+    data["issue_date"] = data.get("issue_date") or ""
+    for name in ("subtotal_amount", "tax_amount", "total_amount"):
+        data[name] = _plain_number(data[name])
+    for item in data["line_items"]:
+        for name in ("quantity", "unit_price", "amount"):
+            item[name] = _plain_number(item[name])
+    result = ExtractionResult.model_validate(data)
+    checked: dict[str, str | Decimal] = {
+        "vendor_name": result.vendor_name,
+        "document_number": result.document_number,
+        "subtotal_amount": result.subtotal_amount,
+        "tax_amount": result.tax_amount,
+        "total_amount": result.total_amount,
+    }
+    if result.po_number:
+        checked["po_number"] = result.po_number
+    confidences = {k: field_confidence(v, content_text, words) for k, v in checked.items()}
+    for name in unclear & {*checked, "issue_date"}:
+        confidences[name] = min(confidences.get(name, 1.0), _UNCLEAR_CONFIDENCE)
+    return result.model_copy(update={"field_confidences": confidences})
+
+
+def _messages(filename: str, content_text: str) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": PROMPT_PATH.read_text(encoding="utf-8")},
+        {"role": "user", "content": f"Filename: {filename}\n\n{content_text}"},
+    ]
+
+
+class AzureOpenAIExtractor:
+    """Azure OpenAI with a strict JSON schema."""
+
+    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
         self._settings = settings
+        self._client = client or httpx.Client(timeout=45.0)
         self.model_name = settings.azure_openai_deployment
 
-    def extract(self, filename: str, content_text: str) -> ExtractionResult:
+    def extract(
+        self, filename: str, content_text: str, words: Sequence[OcrWord] = ()
+    ) -> ExtractionResult:
+        cfg = self._settings
         url = (
-            f"{self._settings.azure_openai_endpoint.rstrip('/')}/openai/deployments/"
-            f"{self._settings.azure_openai_deployment}/chat/completions"
-            f"?api-version={self._settings.azure_openai_api_version}"
+            f"{cfg.azure_openai_endpoint.rstrip('/')}/openai/deployments/"
+            f"{cfg.azure_openai_deployment}/chat/completions"
+            f"?api-version={cfg.azure_openai_api_version}"
         )
-        prompt = (
-            "Extract invoice, purchase_order, or claim fields as strict JSON matching "
-            "ExtractionResult (document_type, vendor_name, document_number, po_number, "
-            "issue_date, due_date, currency, subtotal_amount, tax_amount, total_amount, "
-            "line_items, field_confidences)."
-        )
-        payload = {
-            "temperature": 0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": f"Filename: {filename}\n\n{content_text}"},
-            ],
+        payload: dict[str, Any] = {
+            "messages": _messages(filename, content_text),
+            "max_completion_tokens": cfg.max_completion_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "document", "strict": True, "schema": EXTRACTION_SCHEMA},
+            },
         }
-        headers = {"api-key": self._settings.azure_openai_api_key.get_secret_value()}
+        if cfg.azure_openai_reasoning_effort:
+            payload["reasoning_effort"] = cfg.azure_openai_reasoning_effort
         try:
-            with httpx.Client(timeout=30.0) as client:
-                resp = client.post(url, json=payload, headers=headers)
-                resp.raise_for_status()
-                raw = resp.json()["choices"][0]["message"]["content"]
-            return ExtractionResult.model_validate(json.loads(raw))
-        except Exception as exc:
-            raise ProviderError(f"Azure extraction failed: {exc}") from exc
+            data = request_with_retry(
+                self._client,
+                "POST",
+                url,
+                headers={"api-key": cfg.azure_openai_api_key.get_secret_value()},
+                json=payload,
+            ).json()
+            result = parse_model_fields(
+                data["choices"][0]["message"]["content"], content_text, words
+            )
+            usage = data.get("usage") or {}
+            cost = (
+                usage.get("prompt_tokens", 0) * cfg.input_cost_per_million
+                + usage.get("completion_tokens", 0) * cfg.output_cost_per_million
+            ) / 1_000_000
+            return result.model_copy(update={"cost_usd": cost})
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ProviderError(f"Azure OpenAI extraction failed: {exc}") from exc
 
 
 class OllamaExtractor:
-    """Local Ollama JSON extractor."""
+    """Local Ollama model with the same schema."""
 
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
+    def __init__(self, settings: Settings, client: httpx.Client | None = None) -> None:
+        self._url = f"{settings.ollama_base_url.rstrip('/')}/api/chat"
+        self._client = client or httpx.Client(timeout=120.0)
         self.model_name = settings.ollama_model
 
-    def extract(self, filename: str, content_text: str) -> ExtractionResult:
-        url = f"{self._settings.ollama_base_url.rstrip('/')}/api/chat"
+    def extract(
+        self, filename: str, content_text: str, words: Sequence[OcrWord] = ()
+    ) -> ExtractionResult:
         payload = {
-            "model": self._settings.ollama_model,
+            "model": self.model_name,
             "stream": False,
-            "format": "json",
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "Return JSON matching ExtractionResult schema.",
-                },
-                {"role": "user", "content": f"Filename: {filename}\n\n{content_text}"},
-            ],
+            "format": EXTRACTION_SCHEMA,
+            "messages": _messages(filename, content_text),
+            "options": {"temperature": 0},
         }
         try:
-            with httpx.Client(timeout=60.0) as client:
-                resp = client.post(url, json=payload)
-                resp.raise_for_status()
-                raw = resp.json()["message"]["content"]
-            return ExtractionResult.model_validate(json.loads(raw))
-        except Exception as exc:
+            data = request_with_retry(self._client, "POST", self._url, json=payload).json()
+            return parse_model_fields(data["message"]["content"], content_text, words)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             raise ProviderError(f"Ollama extraction failed: {exc}") from exc
 
 
 def build_extractor(settings: Settings) -> DocumentExtractor:
     if settings.extractor_provider == "azure":
-        return AzureDocIntelExtractor(settings)
+        return AzureOpenAIExtractor(settings)
     if settings.extractor_provider == "ollama":
         return OllamaExtractor(settings)
     return FakeExtractor()

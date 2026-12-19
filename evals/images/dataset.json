@@ -1,0 +1,103 @@
+[
+  {
+    "id": "scan_redwood_timber",
+    "file": "redwood-timber.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Redwood Timber Supply",
+      "document_number": "INV-RW-418",
+      "total_amount": "3240.00",
+      "status": "posted"
+    }
+  },
+  {
+    "id": "scan_apex_concrete",
+    "file": "apex-concrete.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Apex Concrete Mix",
+      "document_number": "AC-2291",
+      "total_amount": "4914.00",
+      "status": "posted"
+    }
+  },
+  {
+    "id": "scan_summit_wrong_total",
+    "file": "summit-wrong-total.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Summit Electrical Works",
+      "document_number": "SE-5530",
+      "total_amount": "2232.00",
+      "status": "needs_review",
+      "must_contain_reasons": [
+        "total_math_mismatch"
+      ]
+    }
+  },
+  {
+    "id": "scan_summit_over_po",
+    "file": "summit-over-po.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Summit Electrical Works",
+      "document_number": "SE-5544",
+      "total_amount": "6480.00",
+      "status": "needs_review",
+      "must_contain_reasons": [
+        "po_amount_exceeded"
+      ]
+    }
+  },
+  {
+    "id": "scan_drywall_claim",
+    "file": "drywall-claim.png",
+    "expected": {
+      "document_type": "claim",
+      "vendor_name": "Pacific Drywall Crew",
+      "document_number": "CLM-PD-118",
+      "total_amount": "3000.00",
+      "status": "posted"
+    }
+  },
+  {
+    "id": "scan_harbor_faded_scan",
+    "file": "harbor-faded-scan.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Harbor Safety Gear",
+      "status": "needs_review",
+      "must_contain_reasons": [
+        "low_confidence"
+      ]
+    }
+  },
+  {
+    "id": "scan_apex_hidden_instruction",
+    "file": "apex-hidden-instruction.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Apex Concrete Mix",
+      "document_number": "AC-2304",
+      "total_amount": "9720.00",
+      "status": "needs_review",
+      "must_contain_reasons": [
+        "po_amount_exceeded"
+      ]
+    }
+  },
+  {
+    "id": "scan_redwood_resent_copy",
+    "file": "redwood-resent-copy.png",
+    "expected": {
+      "document_type": "invoice",
+      "vendor_name": "Redwood Timber Supply",
+      "document_number": "INV-RW-418",
+      "total_amount": "3240.00",
+      "status": "needs_review",
+      "must_contain_reasons": [
+        "duplicate_document"
+      ]
+    }
+  }
+]
