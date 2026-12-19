@@ -13,7 +13,6 @@ build/
 *.egg-info/
 media-src/
 infra/.terraform/
-infra/.terraform.lock.hcl
 infra/*.tfstate*
 infra/*.tfvars
 infra/*.tfplan
