@@ -1,6 +1,6 @@
 # Implementation Plan — Swanvik Ledger Extract (`ledgerextract-azure-docai`)
 
-> Companion to `docs/specs/2026-12-18-erp-doc-extract-design.md`.
+> Companion to `docs/specs/2026-12-18-ledgerextract-azure-docai-design.md`.
 
 ## Phase 1: Schema, Roles & Configuration
 - Initialize `pyproject.toml` (Python 3.12, `uv`, `ruff`, `mypy --strict`, `pytest-cov >= 80%`).
