@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from ledger_extract.api import create_app
 from ledger_extract.config import Settings
 from ledger_extract.errors import ProviderError
 from ledger_extract.extractors import FakeExtractor
+from ledger_extract.log_setup import JsonStderrFormatter
 from ledger_extract.models import ExtractedDocumentRecord, ExtractionResult
 from ledger_extract.ocr import OcrWord, ScannedText
 
@@ -91,7 +93,9 @@ def test_upload_refuses_other_files_large_files_and_missing_ocr(
 
 
 def test_failed_extraction_waits_for_a_person_who_can_type_the_fields(
-    session_factory: sessionmaker[Session], settings: Settings
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = TestClient(
         create_app(settings=settings, session_factory=session_factory, extractor=BrokenExtractor())
@@ -114,10 +118,17 @@ def test_failed_extraction_waits_for_a_person_who_can_type_the_fields(
     }
     approved = client.post(url, json={**reviewer, **fields}, headers=HEADERS)
     assert approved.json()["status"] == "posted"
+    # The failure alert in infra/main.tf searches the log for this text.
+    lines = "\n".join(JsonStderrFormatter().format(record) for record in caplog.records)
+    alert = Path("infra/main.tf").read_text(encoding="utf-8")
+    assert '"message": "extraction failed' in lines
+    assert '"message": "extraction failed' in alert
 
 
 def test_erp_failure_keeps_the_document_and_posts_nothing(
-    session_factory: sessionmaker[Session], settings: Settings
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = TestClient(
         create_app(settings=settings, session_factory=session_factory, erp=BrokenERP())
@@ -134,6 +145,12 @@ def test_erp_failure_keeps_the_document_and_posts_nothing(
     assert retry.status_code == 502
     listed = client.get("/api/v1/documents", headers=HEADERS).json()["documents"]
     assert listed[0]["status"] == "needs_review"
+    # The failure alert in infra/main.tf searches the log for these texts.
+    lines = "\n".join(JsonStderrFormatter().format(record) for record in caplog.records)
+    alert = Path("infra/main.tf").read_text(encoding="utf-8")
+    for text in ('"message": "ERP post failed', '"message": "provider error'):
+        assert text in lines
+        assert text in alert
 
 
 @pytest.mark.parametrize(
