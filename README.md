@@ -19,22 +19,6 @@ Reads supplier invoices and claims, checks them against purchase orders, and pos
 - **Keeps people in charge of exceptions:** reviewers correct fields, allow an overage or reject. Corrections go through the same checks before posting.
 - **Posts once:** to a built-in ledger, or to QuickBooks Online as bills.
 
-## Production Readiness
-
-| Quality | What's in place | Where to look |
-|---|---|---|
-| **Security** | The accounting checks are code, so text in a document can't switch them off; the app's database role can't change the schema; CI scans for secrets, known vulnerabilities and code issues (CodeQL) and lists every dependency (SBOM); a [security policy](SECURITY.md) explains how to report a problem | [`validator.py`](src/ledger_extract/validator.py), [`ci.yml`](.github/workflows/ci.yml) |
-| **Resilience** | Outside services are retried, then a person takes over; a document is posted once; nothing is marked posted unless the ERP accepted it | [Failure modes](#failure-modes), [`http_retry.py`](src/ledger_extract/http_retry.py) |
-| **Observability** | Latency, cost and review reasons kept for each document; JSON logs without personal or bank details | [`models.py`](src/ledger_extract/models.py), [`log_setup.py`](src/ledger_extract/log_setup.py) |
-| **Scalability** | Scales to zero when idle and up to **one replica**, by design: the database runs beside the app and is temporary. Growing past it needs a managed Postgres and stored original files | [ADR 0005](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md), [Next steps](#possible-next-steps) |
-| **Maintainability** | Strict types, 91% branch coverage, extraction accuracy measured on a fixed set, and a record of each major decision | [Numbers](#numbers-measured-2026-12-19), [Design decisions](#design-decisions) |
-| **Operational ownership** | A kill switch pauses the automation without a redeploy; a guide for health checks, logs, common faults, rollback and key changes; releases wait for CI; failure and budget alerts | [Operating the service](docs/operations.md), [Kill switch](docs/operations.md#pause-automation-kill-switch), [`deploy.yml`](.github/workflows/deploy.yml) |
-
-Also in place:
-
-- **Safe defaults:** secrets come only from environment variables, and production refuses to start with the public local defaults.
-- **CI on every pull request:** lint, types, tests on real Postgres, gitleaks, pip-audit, a Trivy image scan, and a start of the whole stack with the Quick Start commands ([`ci.yml`](.github/workflows/ci.yml)).
-
 ## Architecture
 ```mermaid
 flowchart LR
@@ -47,6 +31,24 @@ flowchart LR
   VAL <--> DB[(Postgres 16)]
 ```
 The slow OCR and model calls run outside any database transaction. The checks and the posting then run together under one lock, so two invoices can't both use the last of a purchase order's balance.
+
+## Tech Stack
+Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL 16, Azure Document Intelligence, Azure OpenAI, Ollama, QuickBooks Online API, Docker, Terraform, GitHub Actions.
+
+## Design Decisions
+- [0001: Pluggable extractor](docs/adr/0001-pluggable-ocr-llm-extractor.md)
+- [0002: Accounting checks in code](docs/adr/0002-deterministic-accounting-validation.md)
+- [0003: Review queue and corrections](docs/adr/0003-human-review-queue-and-corrections.md)
+- [0004: Idempotent ERP connector](docs/adr/0004-idempotent-erp-connector-protocol.md)
+- [0005: Postgres sidecar and least-privilege roles](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md)
+- [0006: Confidence measured from the scan](docs/adr/0006-confidence-measured-from-the-scan.md)
+
+## Project Structure
+- `src/ledger_extract/`: API, OCR reader, extractors, checks (`validator.py`), ERP connectors, review page
+- `migrations/`: Alembic schema and the least-privilege `ledger_rw` role
+- `evals/`: 30 text documents, 8 scans and measured results
+- `docs/`: design spec, plan, ADRs and [deployment steps](docs/deploying.md)
+- `infra/`: Terraform for Azure Container Apps with a Postgres sidecar
 
 ## Quick Start
 ```bash
@@ -80,23 +82,21 @@ Open http://127.0.0.1:8000. The example settings run offline without any keys an
 
 The scans are synthetic: five supplier layouts, a faded copy, a wrong total, an overage, a duplicate and a hidden instruction. Text documents follow one simple format, so the scans are the more realistic measure.
 
-## Tech Stack
-Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL 16, Azure Document Intelligence, Azure OpenAI, Ollama, QuickBooks Online API, Docker, Terraform, GitHub Actions.
+## Production Readiness
 
-## Project Structure
-- `src/ledger_extract/`: API, OCR reader, extractors, checks (`validator.py`), ERP connectors, review page
-- `migrations/`: Alembic schema and the least-privilege `ledger_rw` role
-- `evals/`: 30 text documents, 8 scans and measured results
-- `docs/`: design spec, plan, ADRs and [deployment steps](docs/deploying.md)
-- `infra/`: Terraform for Azure Container Apps with a Postgres sidecar
+| Quality | What's in place | Where to look |
+|---|---|---|
+| **Security** | The accounting checks are code, so text in a document can't switch them off; the app's database role can't change the schema; CI scans for secrets, known vulnerabilities and code issues (CodeQL) and lists every dependency (SBOM); a [security policy](SECURITY.md) explains how to report a problem | [`validator.py`](src/ledger_extract/validator.py), [`ci.yml`](.github/workflows/ci.yml) |
+| **Resilience** | Outside services are retried, then a person takes over; a document is posted once; nothing is marked posted unless the ERP accepted it | [Failure modes](#failure-modes), [`http_retry.py`](src/ledger_extract/http_retry.py) |
+| **Observability** | Latency, cost and review reasons kept for each document; JSON logs without personal or bank details | [`models.py`](src/ledger_extract/models.py), [`log_setup.py`](src/ledger_extract/log_setup.py) |
+| **Scalability** | Scales to zero when idle and up to **one replica**, by design: the database runs beside the app and is temporary. Growing past it needs a managed Postgres and stored original files | [ADR 0005](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md), [Next steps](#possible-next-steps) |
+| **Maintainability** | Strict types, 91% branch coverage, extraction accuracy measured on a fixed set, and a record of each major decision | [Numbers](#numbers-measured-2026-12-19), [Design decisions](#design-decisions) |
+| **Operational ownership** | A kill switch pauses the automation without a redeploy; a guide for health checks, logs, common faults, rollback and key changes; releases wait for CI; failure and budget alerts | [Operating the service](docs/operations.md), [Kill switch](docs/operations.md#pause-automation-kill-switch), [`deploy.yml`](.github/workflows/deploy.yml) |
 
-## Design Decisions
-- [0001: Pluggable extractor](docs/adr/0001-pluggable-ocr-llm-extractor.md)
-- [0002: Accounting checks in code](docs/adr/0002-deterministic-accounting-validation.md)
-- [0003: Review queue and corrections](docs/adr/0003-human-review-queue-and-corrections.md)
-- [0004: Idempotent ERP connector](docs/adr/0004-idempotent-erp-connector-protocol.md)
-- [0005: Postgres sidecar and least-privilege roles](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md)
-- [0006: Confidence measured from the scan](docs/adr/0006-confidence-measured-from-the-scan.md)
+Also in place:
+
+- **Safe defaults:** secrets come only from environment variables, and production refuses to start with the public local defaults.
+- **CI on every pull request:** lint, types, tests on real Postgres, gitleaks, pip-audit, a Trivy image scan, and a start of the whole stack with the Quick Start commands ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Deploy to Azure
 Terraform creates everything and GitHub deploys without stored passwords: see [docs/deploying.md](docs/deploying.md).
