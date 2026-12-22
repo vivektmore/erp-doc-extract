@@ -23,12 +23,17 @@ Reads supplier invoices and claims, checks them against purchase orders, and pos
 
 | Quality | What's in place | Where to look |
 |---|---|---|
-| **Security** | The accounting checks are code, so text in a document can't switch them off; the app's database role can't change the schema; CI scans for secrets, known vulnerabilities and code issues (CodeQL) and lists every dependency (SBOM); a [security policy](SECURITY.md) explains how to report a problem | [`validator.py`](src/ledger_extract/validator.py), [Security](#security), [`ci.yml`](.github/workflows/ci.yml) |
+| **Security** | The accounting checks are code, so text in a document can't switch them off; the app's database role can't change the schema; CI scans for secrets, known vulnerabilities and code issues (CodeQL) and lists every dependency (SBOM); a [security policy](SECURITY.md) explains how to report a problem | [`validator.py`](src/ledger_extract/validator.py), [`ci.yml`](.github/workflows/ci.yml) |
 | **Resilience** | Outside services are retried, then a person takes over; a document is posted once; nothing is marked posted unless the ERP accepted it | [Failure modes](#failure-modes), [`http_retry.py`](src/ledger_extract/http_retry.py) |
 | **Observability** | Latency, cost and review reasons kept for each document; JSON logs without personal or bank details | [`models.py`](src/ledger_extract/models.py), [`log_setup.py`](src/ledger_extract/log_setup.py) |
 | **Scalability** | Scales to zero when idle and up to **one replica**, by design: the database runs beside the app and is temporary. Growing past it needs a managed Postgres and stored original files | [ADR 0005](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md), [Next steps](#possible-next-steps) |
 | **Maintainability** | Strict types, 91% branch coverage, extraction accuracy measured on a fixed set, and a record of each major decision | [Numbers](#numbers-measured-2026-12-19), [Design decisions](#design-decisions) |
-| **Operational ownership** | A kill switch pauses the automation without a redeploy; a guide for health checks, logs, common faults, rollback and key changes; releases wait for CI; failure and budget alerts | [Operating the service](docs/operations.md), [`deploy.yml`](.github/workflows/deploy.yml) |
+| **Operational ownership** | A kill switch pauses the automation without a redeploy; a guide for health checks, logs, common faults, rollback and key changes; releases wait for CI; failure and budget alerts | [Operating the service](docs/operations.md), [Kill switch](docs/operations.md#pause-automation-kill-switch), [`deploy.yml`](.github/workflows/deploy.yml) |
+
+Also in place:
+
+- **Safe defaults:** secrets come only from environment variables, and production refuses to start with the public local defaults.
+- **CI on every pull request:** lint, types, tests on real Postgres, gitleaks, pip-audit, a Trivy image scan, and a start of the whole stack with the Quick Start commands ([`ci.yml`](.github/workflows/ci.yml)).
 
 ## Architecture
 ```mermaid
@@ -92,9 +97,6 @@ Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL 16, Azure Document Intelli
 - [0004: Idempotent ERP connector](docs/adr/0004-idempotent-erp-connector-protocol.md)
 - [0005: Postgres sidecar and least-privilege roles](docs/adr/0005-azure-postgres-sidecar-and-least-privilege-roles.md)
 - [0006: Confidence measured from the scan](docs/adr/0006-confidence-measured-from-the-scan.md)
-
-## Security
-Secrets live only in environment variables and production refuses the public local defaults. Logs are scrubbed of keys, emails, phone numbers and bank details. The app's database role can't change the schema. CI runs lint, types, tests on real Postgres, secret and dependency scans, an image scan, CodeQL, and starts the stack with the commands above. `AUTOMATION_PAUSED=true` stops new extraction and posting within a minute without a redeploy ([operations guide](docs/operations.md#pause-automation-kill-switch)); see [SECURITY.md](SECURITY.md) to report a problem.
 
 ## Deploy to Azure
 Terraform creates everything and GitHub deploys without stored passwords: see [docs/deploying.md](docs/deploying.md).
