@@ -100,4 +100,4 @@ This codebase is built to drop into existing finance and AP workflows: wire Azur
 ---
 *All company names, vendors, invoices, purchase orders, and contacts belong to fictional Swanvik Builders (Swanvik Group) and use synthetic data.*
 
-**Hire me:** [LinkedIn](https://www.linkedin.com/in/vivektmore/) · vivektmore@gmail.com
+**Hire me:** [Upwork](https://www.upwork.com/freelancers/~01415381fb8bfbf8bb) · [LinkedIn](https://www.linkedin.com/in/vivektmore/) · vivektmore@gmail.com
