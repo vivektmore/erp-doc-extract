@@ -6,9 +6,11 @@
 
 Reads supplier invoices and claims, checks them against purchase orders, and posts the clean ones to the ledger. Anything that doesn't add up waits for a person, next to the original document. Built for the accounts payable desk of **Swanvik Builders**.
 
-![A clean invoice posts by itself, a wrong total is corrected by a reviewer, and a resent copy is rejected](docs/media/review-and-post.gif)
+[![A clean invoice posts by itself, a wrong total is corrected by a reviewer, and a resent copy is rejected](docs/media/review-and-post.gif)](https://youtu.be/bUeW-oxJpYQ)
 
 *Recorded on the Azure deployment with the real OCR and model; waiting time is shortened.*
+
+▶ **[Watch the 2.5-minute walkthrough](https://youtu.be/bUeW-oxJpYQ)**: clean invoices, a wrong total, a faded scan and a duplicate, then how it works, the test results and how it runs and deploys.
 
 ## What It Does
 - **Reads real documents:** PDF, PNG and JPEG uploads go through Azure Document Intelligence (OCR), then a model fills a strict schema. Different supplier layouts need no templates.
