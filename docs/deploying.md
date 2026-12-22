@@ -5,7 +5,7 @@ real values in `infra/terraform.tfvars`, Terraform state and GitHub secrets. Non
 
 ## What it creates
 
-One resource group, `rg-ledgerextract-azure-docai`, with a budget alert, a Log Analytics workspace,
+One resource group, `rg-ledgerextract-azure-docai`, with budget and failure alerts, a Log Analytics workspace,
 a Container Apps environment and one container app (0 to 1 replicas, Postgres 16 alongside the
 app), plus an Entra app registration that lets GitHub deploy without a stored password. Terraform
 generates the database passwords and the API key. Bring your own Azure OpenAI and Document
