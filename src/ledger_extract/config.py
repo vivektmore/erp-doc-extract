@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     qbo_expense_account_id: str = ""
     qbo_base_url: str = "https://sandbox-quickbooks.api.intuit.com"
 
+    # Kill switch: true stops new extraction and ERP posting without a redeploy.
+    automation_paused: bool = False
+
     host: str = "127.0.0.1"
     port: int = 8000
     log_level: str = "INFO"

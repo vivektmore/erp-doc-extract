@@ -61,6 +61,13 @@ def create_app(
         if not x_api_key or not hmac.compare_digest(x_api_key, cfg.api_key.get_secret_value()):
             raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
+    def _require_automation_on() -> None:
+        if cfg.automation_paused:
+            # Kill switch: nothing is extracted or posted; the sender keeps the document.
+            raise HTTPException(
+                status_code=503, detail="Automatic extraction is paused. Nothing was posted."
+            )
+
     @app.exception_handler(ProviderError)
     def provider_error(_: Request, exc: ProviderError) -> JSONResponse:
         logger.warning("provider error: %s", exc)
@@ -88,6 +95,7 @@ def create_app(
             "provider": cfg.extractor_provider,
             "erp_backend": cfg.erp_backend,
             "file_upload": reader is not None,
+            "automation": "paused" if cfg.automation_paused else "on",
         }
 
     @app.post("/api/v1/documents/extract", response_model=DocumentOutcome)
@@ -96,6 +104,7 @@ def create_app(
         x_api_key: str | None = Header(default=None),
     ) -> DocumentOutcome:
         _require_key(x_api_key)
+        _require_automation_on()
         return svc.ingest_document(req)
 
     @app.post("/api/v1/documents/upload", response_model=DocumentOutcome)
@@ -106,6 +115,7 @@ def create_app(
     ) -> DocumentOutcome:
         """The request body is the file itself: PDF, PNG or JPEG, up to 4 MB."""
         _require_key(x_api_key)
+        _require_automation_on()
         data = bytearray()
         async for chunk in request.stream():
             data += chunk

@@ -94,7 +94,7 @@ Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL 16, Azure Document Intelli
 - [0006: Confidence measured from the scan](docs/adr/0006-confidence-measured-from-the-scan.md)
 
 ## Security
-Secrets live only in environment variables and production refuses the public local defaults. Logs are scrubbed of keys, emails, phone numbers and bank details. The app's database role can't change the schema. CI runs lint, types, tests on real Postgres, secret and dependency scans, an image scan, and starts the stack with the commands above.
+Secrets live only in environment variables and production refuses the public local defaults. Logs are scrubbed of keys, emails, phone numbers and bank details. The app's database role can't change the schema. CI runs lint, types, tests on real Postgres, secret and dependency scans, an image scan, CodeQL, and starts the stack with the commands above. `AUTOMATION_PAUSED=true` stops new extraction and posting within a minute without a redeploy ([operations guide](docs/operations.md#pause-automation-kill-switch)); see [SECURITY.md](SECURITY.md) to report a problem.
 
 ## Deploy to Azure
 Terraform creates everything and GitHub deploys without stored passwords: see [docs/deploying.md](docs/deploying.md).
@@ -104,6 +104,7 @@ Terraform creates everything and GitHub deploys without stored passwords: see [d
 - Store the original files in Blob Storage, so the scan is shown to every reviewer and not only in the tab that uploaded it.
 - Sign reviewers in with Entra ID instead of a shared API key.
 - Documents longer than five pages.
+- **Data retention:** extracted invoice fields, vendor names and reviewer emails stay in Postgres until deleted. Before real use, agree a retention period with the client (invoices often must be kept for several years for tax, while reviewer details can go sooner, in line with GDPR or India's DPDP Act) and add a scheduled purge.
 
 ## Adapting This for Your Team
 This codebase is built to drop into existing finance and AP workflows: wire Azure Document Intelligence and Azure OpenAI (or Ollama), implement your ERP target (QuickBooks Online, Xero, NetSuite, or SAP) behind `ERPConnector`, adjust PO tolerance and approval thresholds in `validator.py`, and deploy into your Azure subscription via `infra/`.
