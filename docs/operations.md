@@ -54,6 +54,22 @@ sends an alert when requests fail, so add one on the query above before relying 
 | "ERP post failed" in the log | The accounting system refused or timed out | Nothing was posted; approve the document again |
 | Far more documents than usual need review | A supplier changed its layout, or scans got worse | Compare the reasons in the queue |
 
+## Pause automation (kill switch)
+
+Set `AUTOMATION_PAUSED=true` to stop automated actions within about a minute, without building or deploying a new image.
+
+- **What stops:** new documents are not read, extracted or posted to the ERP; text and file submissions get HTTP 503 and the sender keeps the document.
+- **What keeps working:** reading documents, purchase orders and ERP entries, and human review or rejection of documents already waiting.
+
+In Azure, change the setting on the running app (this starts a new revision of the same image):
+
+```bash
+az containerapp update --name <app-name> --resource-group <resource-group> \
+  --set-env-vars AUTOMATION_PAUSED=true
+```
+
+Also set `automation_paused = true` in your `terraform.tfvars`, so the next `terraform apply` keeps it paused. Set both back to `false` to resume. `GET /health` reports `"automation": "paused"` while the switch is on.
+
 ## Rolling back
 
 Every release has an image tagged with its commit. Point the app at the last good one:
