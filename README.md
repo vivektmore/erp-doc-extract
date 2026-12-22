@@ -12,6 +12,8 @@ Reads supplier invoices and claims, checks them against purchase orders, and pos
 
 ▶ **[Watch the 2.5-minute walkthrough](https://youtu.be/bUeW-oxJpYQ)**: clean invoices, a wrong total, a faded scan and a duplicate, then how it works, the test results and how it runs and deploys.
 
+**Jump to:** [Architecture](#architecture) · [Quick start](#quick-start) · [Production readiness](#production-readiness) · [Deploy](#deploy-to-azure) · [Hire me](https://www.upwork.com/freelancers/~01415381fb8bfbf8bb)
+
 ## What It Does
 - **Reads real documents:** PDF, PNG and JPEG uploads go through Azure Document Intelligence (OCR), then a model fills a strict schema. Different supplier layouts need no templates.
 - **Checks them in code:** line sums, tax and totals, purchase order vendor, currency and remaining balance, duplicates, and invoices with no purchase order above a limit.
